@@ -75,6 +75,18 @@ def check(kind,path,profile,claims,company='',ad='',extra=()):
             continue
         similarities=cosine_similarity(features.transform([text]),bank[sub])[0]
         top=sorted(range(len(sub)),key=lambda i:-similarities[i])[:max(1,int(OPTIONS.get("top_k",3)))]
+        # Add exact context hits beyond top-k, still scoped to the same employer.
+        remaining=grounding.qualifiers(text)
+        for i in top:
+            remaining -= grounding.qualifiers(texts[sub[i]])
+        if remaining:
+            for i in sorted(range(len(sub)), key=lambda i:-similarities[i]):
+                hits=remaining & grounding.qualifiers(texts[sub[i]])
+                if hits:
+                    top.append(i)
+                    remaining -= hits
+                if not remaining:
+                    break
         refs=[rows[sub[i]] for i in top]
         support=' '.join(texts[i] for i in sub)
         missing=skills(text)-skills(support)
