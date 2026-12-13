@@ -22,7 +22,7 @@ def verify(path,profile,company='',ad=''):
             section=s
             owner=''
             continue
-        if section in ('Experience','Professional Experience') and '|' in s and not s.startswith(('-','•')):
+        if section in ('Experience','Professional Experience','Earlier Experience') and '|' in s and not s.startswith(('-','•')):
             owner=next((v for a,v in orgs.items() if s.casefold().startswith(a.casefold())),s.split('|')[0].strip())
             continue
         if section=='Education' and '|' in s and s.split('|')[0].strip().casefold() not in profile.casefold():
