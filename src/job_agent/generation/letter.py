@@ -10,17 +10,42 @@ PROVIDER,MODEL,ask=gateway('letter')
 def write_letter(items,j,md,cv,folder):
     short=any('300 parole' in x for x in items)
     task='Write a first-person motivation response without salutation, maximum 270 words, explaining suitability and contribution.' if short else 'Write only the body of an English cover letter, 160-240 words, no heading, greeting or signature.'
-    instruction=task+prompt('letter')
+    instruction=task+prompt('letter')+'''
+Name the target company in a complete first sentence. Write plain, concise English.
+Avoid formulaic openings such as "the part of the vacancy" and "what stands out".
+Use one or two relevant examples from the CV. Never repeat the same example.
+Focus on tasks, not technology lists. For ML evaluation, explain an experiment and
+what was measured. For finance systems, prioritize ERP or tax software if present.
+Do not invent scale, ownership, real-time work, startup experience or availability.'''
     payload=dict(company=j['company'],role=j['title'],ad=j['description'],cv=md[md.index('## '):])
     digest=hashlib.sha256(json.dumps([instruction,payload,MODEL,PROVIDER],sort_keys=True).encode()).hexdigest()
     folder_cache=ROOT/'data/cache/letters'
     key=folder_cache/(digest+'.json')
-    if key.is_file():
-        response=json.loads(key.read_text())
-    else:
-        with httpx.Client(trust_env=False,timeout=120) as client:
-            response=ask(client,instruction,obj({'body':STRING}),payload)
-    body=response['body'].strip()
+    from job_agent.nlp.grounding import gaps
+    for attempt in range(2):
+        if key.is_file():
+            response=json.loads(key.read_text())
+        else:
+            with httpx.Client(trust_env=False,timeout=120) as client:
+                response=ask(client,instruction,obj({'body':STRING}),payload)
+        body=response['body'].strip()
+        problems=[]
+        if j['company'].casefold() not in body.casefold():
+            problems.append('Mention the target company by name.')
+        if body.lower().startswith(j['title'].strip().lower()+'.'):
+            problems.append('Start with a complete sentence.')
+        if any(t in body.lower() for t in ('the part of the vacancy','what stands out to me')):
+            problems.append('Remove stock phrases.')
+        for sentence in body.split('. '):
+            if any(t in sentence.lower() for t in ('i worked','i built','i implemented','my background','i developed')):
+                missing=gaps(sentence,md)
+                if missing:
+                    problems.append('Remove unsupported terms: '+', '.join(missing))
+        if not problems or key.exists():
+            break
+        if attempt:
+            print('Lettera da controllare:', *problems)
+        payload['correction']=problems
     if not body or len(body.split())>300:
         raise ValueError('Lettera vuota o troppo lunga. CV salvato.')
     if not key.exists():

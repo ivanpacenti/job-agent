@@ -1,4 +1,5 @@
 """Local evidence retrieval. No API, model downloads, database or generator imports."""
+from . import grounding
 import argparse
 import hashlib
 import json
@@ -78,7 +79,14 @@ def check(kind,path,profile,claims,company='',ad='',extra=()):
         support=' '.join(texts[i] for i in sub)
         missing=skills(text)-skills(support)
         nums=metrics(text)-metrics(' '.join(t[2] for t in refs))
+        premise=' '.join(t[2] for t in refs)
         notes=[]
+        missing_context=grounding.gaps(text,premise)
+        if missing_context:
+            notes.append('Contesto non documentato nelle fonti vicine: '+', '.join(missing_context))
+        verdict=grounding.inference(premise,text)
+        if verdict and verdict['label']!='entailment':
+            notes.append('NLI da verificare: '+verdict['label'])
         if missing:
             notes.append('Tecnologie senza riscontro'+(' presso '+employer if employer else '')+': '+', '.join(sorted(missing)))
         if nums:
@@ -87,7 +95,7 @@ def check(kind,path,profile,claims,company='',ad='',extra=()):
             notes.append('Somiglianza lessicale debole')
         if re.search(r'\b(led|managed a team|expert|fluent|certified|owned|architected)\b',text,re.I) and not re.search(r'\b(led|managed a team|expert|fluent|certified|owned|architected)\b',support,re.I):
             notes.append('Livello di responsabilità o qualifica da confermare')
-        matches.append(dict(text=text,company=employer,issues=notes,
+        matches.append(dict(text=text,company=employer,issues=notes,nli=verdict,
             sources=[dict(line=r[0],text=r[2],cosine=round(float(similarities[i]),3)) for i,r in zip(top,refs)]))
     if not matches:
         issues.append('Nessuna affermazione analizzabile')

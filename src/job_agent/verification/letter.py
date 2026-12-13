@@ -14,9 +14,17 @@ def verify(path,profile,company='',ad=''):
         pdf,n=read(path.with_suffix('.pdf'))
         if n>1 or clean(pdf)!=clean(text):
             issues.append('Controllare PDF e corrispondenza con il testo')
+    if re.search(r"the part of the vacancy|what stands out to me",text,re.I):
+        issues.append('Apertura generica da semplificare')
+    phrases=[clean(s) for s in sentences(text) if len(s.split())>=6]
+    if len(phrases)!=len(set(phrases)):
+        issues.append('Frase ripetuta nella lettera')
     claims=[]
     for s in sentences(text.replace('\n',' ') if pages else text):
         if re.match(r'^(Dear |Kind regards|Best regards)',s,re.I):
+            continue
+        if re.match(r"^I(?:['’]m| am) (?:applying|interested|drawn|excited)\b",s,re.I) and not re.search(
+                r"\b(?:my|experience|background|previously|built|worked|implemented|developed|led|using|used|years|skills)\b|\d+%",s,re.I):
             continue
         markers=[]
         for alias,owner in orgs.items():

@@ -1,4 +1,6 @@
 """Evidence-based generation and one-page fitting."""
+from job_agent.nlp import grounding
+from job_agent.nlp.retrieval import skills as technologies
 import hashlib
 import json
 import re
@@ -12,7 +14,13 @@ from job_agent.generation.pdf import pdf_bytes
 PROVIDER,MODEL,ask=gateway('cv')
 CLAIM = obj(dict(text=STRING, sources=array(STRING)))
 SCHEMA = obj(dict(profile=CLAIM, skills=array(CLAIM), bullets=array(CLAIM)))
-PROMPT=prompt('cv')
+PROMPT=prompt('cv') + '''
+Use ranked_ids as relevance suggestions, never as proof. Distinguish work, academic and
+personal contexts. Never upgrade coursework to professional use. Avoid adjacent technology
+phrases, scale, startup or ownership claims without direct sources. For finance systems,
+prioritize ERP integration and tax software. Include one relevant older work bullet if useful.
+For model evaluation prioritize measured experiments and data audits. Omit filler projects.
+Skills must be standalone terms (GitHub does not imply Git).'''
 SECTIONS = {'PROFILE':'profile','TECHNICAL EXPERIENCE BY CONTEXT':'skills',
             'PROFESSIONAL EXPERIENCE':'work','EDUCATION':'education',
             'PERSONAL PROJECTS':'project','SELECTED ACADEMIC PROJECTS':'project',
@@ -23,6 +31,7 @@ def parse(cv):
     lines=cv.strip().splitlines()
     if len(lines)<4:
         raise ValueError('experience.txt incompleto')
+    heading=''
     section=entry=last=None
     evidence={}
     groups={}
@@ -31,7 +40,8 @@ def parse(cv):
         if not line:
             continue
         if line.upper() in SECTIONS:
-            section=SECTIONS[line.upper()]
+            heading=line.upper()
+            section=SECTIONS[heading]
             entry=last=None
             continue
         if not section or '@' in line or re.search(r'\+\d[ \d-]{7,}',line):
@@ -48,7 +58,7 @@ def parse(cv):
             continue
         if entry and not bullet and key!=entry:
             groups[entry]['meta'].append(line)
-        evidence[key]=dict(kind=section,entry=entry or '',text=line[2:] if bullet else line,bullet=bullet)
+        evidence[key]=dict(context=grounding.origin(heading,line),kind=section,entry=entry or '',text=line[2:] if bullet else line,bullet=bullet)
         last=key if bullet else None
     work=[k for k,g in groups.items() if g['kind']=='work']
     if not work or not any(g['kind']=='education' for g in groups.values()):
@@ -72,10 +82,16 @@ def check(plan,ev,work):
             if not text or not refs or any(k not in ev for k in refs):
                 raise ValueError('Prova mancante: '+text[:70])
             proof=' '.join(ev[k]['text'] for k in refs)
+            missing=grounding.gaps(text,proof)+sorted(technologies(text)-technologies(proof))
+            contexts={ev[k].get('context') for k in refs}
+            if missing or contexts.intersection({'aspiration','theory'}):
+                raise ValueError('Affermazione senza prova diretta: '+str(missing)+' '+text[:80])
+            if re.search(r'\b(professionally|professional experience|at work)\b',text,re.I) and 'work' not in contexts:
+                raise ValueError('Esperienza professionale non documentata: '+text[:80])
             if numbers(text)-numbers(proof) or '@' in text or text.startswith('#'):
                 raise ValueError('Verificare numeri o formato: '+text[:90])
             if kind=='skills':
-                if text.casefold() not in proof.casefold():
+                if not re.search(r'(?<![\w+#])'+re.escape(text)+r'(?![\w+#])',proof,re.I):
                     raise ValueError('Skill non letterale: '+text)
                 if text not in skills:
                     skills.append(text)
@@ -84,7 +100,7 @@ def check(plan,ev,work):
                 if not owner or any(not ev[k]['bullet'] or ev[k]['entry']!=owner or ev[k]['kind'] not in ('work','project') for k in refs):
                     raise ValueError('Bullet fuori contesto: '+text[:80])
                 chosen.setdefault(owner,[]).append(text)
-            audit.append(dict(kind=kind,text=text,evidence={k:ev[k]['text'] for k in refs}))
+            audit.append(dict(kind=kind,text=text,contexts=sorted(c for c in contexts if c),evidence={k:ev[k]['text'] for k in refs}))
     for k in work[:2]:
         if k not in chosen and any(x['entry']==k and x['bullet'] for x in ev.values()):
             raise ValueError('Esperienza recente omessa: '+ev[k]['text'])
@@ -97,6 +113,8 @@ def generate(cv,job,v,contact,folder):
     lines,groups,ev,work=parse(cv)
     payload=dict(title=job['title'],company=job['company'],job=job['description'],evidence=ev,
                  hints=[r['label'] for r in v['requirements'] if r['esito']=='soddisfatto'])
+    query=job['title']+' '+ ' '.join(r.get('job_quote','') for r in v['requirements'] if r.get('type')=='tecnico')
+    payload['ranked_ids']=grounding.rank(query+' '+job['description'][:1200],ev)
     key=hashlib.sha256(json.dumps([MODEL,PROVIDER,PROMPT,SCHEMA,payload],sort_keys=True).encode()).hexdigest()
     cache=ROOT/'data/cache/cv'
     cache.mkdir(parents=True,mode=0o700,exist_ok=True)
@@ -145,7 +163,11 @@ def generate(cv,job,v,contact,folder):
         if languages:
             out+=['## Languages',*languages]
         if work[2:]:
-            out+=['## Earlier Experience',*[title(k) for k in work[2:]]]
+            out.append('## Earlier Experience')
+            for k in work[2:]:
+                out.append(title(k))
+                if n>1 and selected.get(k):
+                    out.append('- '+selected[k][0])
         md='\n\n'.join(out)+'\n'
         try:
             pdf=pdf_bytes(md)

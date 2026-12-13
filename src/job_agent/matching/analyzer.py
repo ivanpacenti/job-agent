@@ -1,3 +1,4 @@
+from job_agent.nlp.grounding import indirect
 import argparse
 import hashlib
 import json
@@ -15,7 +16,11 @@ EX_PROVIDER,EX_MODEL,extract=gateway("extraction")
 CATEGORIES = ['student job', 'graduate program', 'altro', 'da verificare']
 FIELDS = ('location','schedule','work_mode','start','deadline','salary','languages','seniority')
 EXTRACT=prompt('extract')
-ASSESS=prompt('assess')
+ASSESS=prompt("assess") + """
+Non inferire scala, throughput o sistemi distribuiti da API e Docker. Distinguere ERP,
+CRM e contabilità. Nessuna equivalenza tra CI/CD e IaC. Se manca esperienza diretta nella
+scala o nel contesto richiesto assegna incerto. Esamina separatamente ogni alternativa.
+"""
 CRITERION = obj({
     "label": STRING, "quote": STRING,
     "type": choices(["tecnico", "formazione", "lingua", "logistica", "altro"]),
@@ -150,6 +155,8 @@ def review(db, client, row, cat, cv, prefs):
         pattern = languages.get(criterion["label"])
         if pattern:
             valid = valid and bool(re.search(pattern, proof, re.I))
+        if valid and criterion['type']=='tecnico' and score['esito']=='soddisfatto' and indirect(criterion['quote'],proof):
+            score.update(esito='incerto', assessment='Scala o contesto senza prova diretta')
         if not valid:
             proof = ""
             score.update(esito="incerto", origin="da verificare", assessment="da verificare")
