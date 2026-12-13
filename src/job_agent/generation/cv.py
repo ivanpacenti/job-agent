@@ -1,0 +1,159 @@
+"""Evidence-based generation and one-page fitting."""
+import hashlib
+import json
+import re
+from io import BytesIO
+from pathlib import Path
+import httpx
+from job_agent.config import ROOT,prompt
+from job_agent.providers.gateway import gateway
+from job_agent.providers.schema import obj,STRING,array,validate
+from job_agent.generation.pdf import pdf_bytes
+PROVIDER,MODEL,ask=gateway('cv')
+CLAIM = obj(dict(text=STRING, sources=array(STRING)))
+SCHEMA = obj(dict(profile=CLAIM, skills=array(CLAIM), bullets=array(CLAIM)))
+PROMPT=prompt('cv')
+SECTIONS = {'PROFILE':'profile','TECHNICAL EXPERIENCE BY CONTEXT':'skills',
+            'PROFESSIONAL EXPERIENCE':'work','EDUCATION':'education',
+            'PERSONAL PROJECTS':'project','SELECTED ACADEMIC PROJECTS':'project',
+            'LANGUAGE CERTIFICATION':'languages'}
+
+
+def parse(cv):
+    lines=cv.strip().splitlines()
+    if len(lines)<4:
+        raise ValueError('experience.txt incompleto')
+    section=entry=last=None
+    evidence={}
+    groups={}
+    for i,raw in enumerate(lines[3:],4):
+        line=raw.strip()
+        if not line:
+            continue
+        if line.upper() in SECTIONS:
+            section=SECTIONS[line.upper()]
+            entry=last=None
+            continue
+        if not section or '@' in line or re.search(r'\+\d[ \d-]{7,}',line):
+            continue
+        key=f'L{i}'
+        bullet=line.startswith(('- ','• '))
+        if section in ('work','education','project') and not bullet and (' | ' in line or not entry):
+            if not entry or last or not re.search(r'\b(?:19|20)\d\d\b|expected completion|enrolled since|italian degree',line,re.I):
+                entry=key
+                last=None
+                groups[key]=dict(kind=section,title=line,meta=[])
+        if last and not bullet and section in ('project','work','education'):
+            evidence[last]['text']+=' '+line
+            continue
+        if entry and not bullet and key!=entry:
+            groups[entry]['meta'].append(line)
+        evidence[key]=dict(kind=section,entry=entry or '',text=line[2:] if bullet else line,bullet=bullet)
+        last=key if bullet else None
+    work=[k for k,g in groups.items() if g['kind']=='work']
+    if not work or not any(g['kind']=='education' for g in groups.values()):
+        raise ValueError('Controlla PROFESSIONAL EXPERIENCE ed EDUCATION in experience.txt')
+    return lines,groups,evidence,work
+
+
+def numbers(s):
+    return set(re.findall(r'(?<!\w)\d+(?:[.,]\d+)*%?',s))
+
+
+def check(plan,ev,work):
+    validate(plan,SCHEMA)
+    skills=[]
+    chosen={}
+    audit=[]
+    for kind,items in [('profile',[plan['profile']]),('skills',plan['skills']),('bullets',plan['bullets'])]:
+        for item in items:
+            text=' '.join(item['text'].split())
+            refs=item['sources']
+            if not text or not refs or any(k not in ev for k in refs):
+                raise ValueError('Prova mancante: '+text[:70])
+            proof=' '.join(ev[k]['text'] for k in refs)
+            if numbers(text)-numbers(proof) or '@' in text or text.startswith('#'):
+                raise ValueError('Verificare numeri o formato: '+text[:90])
+            if kind=='skills':
+                if text.casefold() not in proof.casefold():
+                    raise ValueError('Skill non letterale: '+text)
+                if text not in skills:
+                    skills.append(text)
+            if kind=='bullets':
+                owner=ev[refs[0]]['entry']
+                if not owner or any(not ev[k]['bullet'] or ev[k]['entry']!=owner or ev[k]['kind'] not in ('work','project') for k in refs):
+                    raise ValueError('Bullet fuori contesto: '+text[:80])
+                chosen.setdefault(owner,[]).append(text)
+            audit.append(dict(kind=kind,text=text,evidence={k:ev[k]['text'] for k in refs}))
+    for k in work[:2]:
+        if k not in chosen and any(x['entry']==k and x['bullet'] for x in ev.values()):
+            raise ValueError('Esperienza recente omessa: '+ev[k]['text'])
+    if not skills or not chosen:
+        raise ValueError('Competenze o attività assenti')
+    return audit[0]['text'],skills,chosen,audit
+
+
+def generate(cv,job,v,contact,folder):
+    lines,groups,ev,work=parse(cv)
+    payload=dict(title=job['title'],company=job['company'],job=job['description'],evidence=ev,
+                 hints=[r['label'] for r in v['requirements'] if r['esito']=='soddisfatto'])
+    key=hashlib.sha256(json.dumps([MODEL,PROVIDER,PROMPT,SCHEMA,payload],sort_keys=True).encode()).hexdigest()
+    cache=ROOT/'data/cache/cv'
+    cache.mkdir(parents=True,mode=0o700,exist_ok=True)
+    file=cache/(key+'.json')
+    for attempt in range(2):
+        if file.exists():
+            plan=json.loads(file.read_text())
+        else:
+            with httpx.Client(timeout=150,trust_env=False) as client:
+                plan=ask(client,PROMPT,SCHEMA,payload)
+        try:
+            summary,skills,selected,audit=check(plan,ev,work)
+            break
+        except ValueError as exc:
+            if attempt or file.exists():
+                raise
+            print('Secondo tentativo CV:',exc)
+            payload['correction']=str(exc)
+    file.write_text(json.dumps(plan,ensure_ascii=False,indent=2))
+    def title(k):
+        g=groups[k]
+        meta=' '.join(g['meta'])
+        dates=meta.split(' | ')[0]
+        if g['kind']=='education':
+            if 'Expected completion:' in meta:
+                dates='Expected '+meta.split('Expected completion:')[-1].split('|')[0].strip()
+            elif 'Awarded ' in meta:
+                dates=meta.split('Awarded ')[-1].strip()
+        return g['title']+(' | '+dates if dates else '')
+    projects=[k for k in selected if groups[k]['kind']=='project']
+    for n,p,b in [(3,2,2),(3,2,1),(3,1,1),(2,1,1),(1,1,1),(1,0,0)]:
+        out=['# '+lines[0].strip().title(),' | '.join(str(x) for x in
+             [lines[2].removeprefix('Professional base: ').strip(),contact.get('email'),contact.get('phone')] if x),
+             '## Profile',summary,'## Experience']
+        for k in work[:2]:
+            out.append('### '+title(k))
+            out.extend('- '+s for s in selected.get(k,[])[:n])
+        if projects and p:
+            out.append('## Selected Projects')
+            for k in projects[:p]:
+                out.append('### '+title(k))
+                out.extend('- '+s for s in selected[k][:b])
+        out+=['## Technical Skills',', '.join(skills[:12]),'## Education']
+        out.extend(title(k) for k,g in groups.items() if g['kind']=='education')
+        languages=[e['text'] for e in ev.values() if e['kind']=='languages']
+        if languages:
+            out+=['## Languages',*languages]
+        if work[2:]:
+            out+=['## Earlier Experience',*[title(k) for k in work[2:]]]
+        md='\n\n'.join(out)+'\n'
+        try:
+            pdf=pdf_bytes(md)
+            break
+        except OverflowError:
+            continue
+    else:
+        raise ValueError('CV troppo lungo anche dopo la riduzione dei contenuti')
+    folder.mkdir(parents=True,mode=0o700,exist_ok=True)
+    (folder/'Evidence.json').write_text(json.dumps([a for a in audit if a['text'] in md],ensure_ascii=False,indent=2))
+    return md,pdf

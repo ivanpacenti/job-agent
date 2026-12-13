@@ -1,0 +1,10 @@
+# Per ogni fase puoi specificare provider = "openai" oppure "ollama" e model = "...".
+# I valori mancanti vengono letti dal file .env.
+[extraction]
+[matching]
+[cv]
+[letter]
+
+[nlp]
+threshold = 0.16
+top_k = 3
