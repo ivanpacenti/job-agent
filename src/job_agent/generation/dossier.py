@@ -85,7 +85,7 @@ def dossier(out,j,v,when,legacy=False):
     lines=[f"# {j['company']} | {j['title']}",'## Date e fonti','- Pubblicazione: '+published,
            '- Creazione CV: '+record['created']+(' (dalla cartella originale, fuso non registrato)' if legacy else ''),
            '- Scadenza: '+str(v.get('deadline_iso') or facts.get('deadline') or 'Non disponibile'),
-           '- Fonte: '+str(j.get('source_url') or 'Non disponibile'),'- LinkedIn: '+str(j.get('url') or j['id'])]
+           '- Fonte: '+str(j.get('source_url') or 'Non disponibile'),'- LinkedIn: '+str(j.get('url') or 'Non disponibile')]
     for k,label in [('location','Sede'),('schedule','Orario'),('work_mode','Modalità'),('start','Inizio'),('languages','Lingue')]:
         val=facts.get(k) or (j.get('email_location') if k=='location' else None)
         if val:
