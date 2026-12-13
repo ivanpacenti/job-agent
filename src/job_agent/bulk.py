@@ -32,6 +32,51 @@ def rank(v):
         return (v['priority'] != 'alta', deadline or '9999-12-31')
 
 
+def review_pending(db, interactive):
+    from .ingestion.legacy import check
+    from .persistence.jobs import save
+
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='v4_search'").fetchone():
+        return
+    rows = db.execute("""SELECT j.*, s.payload FROM jobs j JOIN v4_search s ON s.id=j.id
+                         WHERE coalesce(j.fetch_status,'')!='closed'
+                         AND trim(coalesce(j.description,''))='' ORDER BY j.id DESC""").fetchall()
+    waiting = 0
+    for row in rows:
+        item = json.loads(row['payload'])
+        if item.get('status') != 'review':
+            continue
+        if any(not row[k] or item.get(k) != row[k] for k in ('id', 'company', 'title')):
+            print(row['id'], 'metadati discordanti')
+            continue
+        ad = item.get('description', '').strip()
+        if not ad or not item.get('url'):
+            continue
+        if not interactive:
+            waiting += 1
+            continue
+        print(row['id'], row['company'], row['title'], item['url'], sep=' | ')
+        try:
+            reason = check(item, row)
+        except (ValueError, KeyError, TypeError):
+            reason = 'dati non validi'
+        if not reason:
+            save(db, row, item, 'replay-v4')
+            print('Confermata dai controlli del replay')
+            continue
+        if reason in ('scaduta', 'chiusura rilevata', 'banner cookie', 'testo troncato'):
+            print(reason)
+            continue
+        print(''.join(c for c in ad if c.isprintable() or c == '\n'))
+        print('Verifica azienda, ruolo, sede e scadenza:', item.get('validThrough') or '?')
+        if input('Usare per la bozza? [s/N] ').strip().lower() == 's':
+            save(db, row, item, 'manual')
+        else:
+            waiting += 1
+    if waiting:
+        print('Descrizioni in attesa:', waiting, '| Per esaminarle usa --resume NOME_LOTTO --review')
+
+
 def process(db, args, home):
     from .ingestion.web import import_mail
     from .matching.analyzer import review, category
@@ -50,6 +95,7 @@ def process(db, args, home):
     with httpx.Client(timeout=120, trust_env=False) as client:
         if args.web:
             web(db, client, args.web)
+        review_pending(db, args.review)
         print('Offerte distinte:', db.execute('SELECT count(*) FROM jobs').fetchone()[0])
         rows = db.execute("""SELECT * FROM jobs WHERE fetch_status='retrieved'
             AND trim(description)!='' AND trim(company)!='' AND trim(title)!=''
@@ -84,7 +130,11 @@ def main():
     parser.add_argument('--web', type=int, default=0, help='Numero massimo di ricerche a pagamento')
     parser.add_argument('--limit', type=int, default=15, help='Numero massimo di offerte da valutare')
     parser.add_argument('--top', type=int, default=5, help='Numero massimo di CV da tentare')
+    parser.add_argument('--resume', help='Nome del lotto in data/batches, senza nuove ricerche')
+    parser.add_argument('--review', action='store_true', help='Verifica risultati salvati prima del matching')
     args = parser.parse_args()
+    if args.resume and (args.web or args.reuse):
+        parser.error('--resume non accetta --web o --reuse')
     if args.web < 0 or args.limit < 1 or args.top < 0 or (args.skip_mail and not args.reuse):
         parser.error('Controlla limiti e sorgenti')
     root = Path.cwd()
@@ -94,12 +144,20 @@ def main():
             parser.error(f'Manca {item} nella directory corrente')
     batches = root/'data/batches'
     batches.mkdir(parents=True, exist_ok=True)
-    home = Path(tempfile.mkdtemp(prefix=datetime.now().strftime('%Y-%m-%d_%H-%M-%S_'), dir=batches))
-    print('Lotto:', home, flush=True)
-    for name in ('config', 'profile'):
-        (home/name).symlink_to(root/name, target_is_directory=True)
-    (home/'data').mkdir()
-    (home/'data/jobs.db').touch()
+    if args.resume:
+        home = (batches / args.resume).resolve()
+        target = home/'data/jobs.db'
+        if home.parent != batches.resolve() or not target.is_file() or target.resolve() != target:
+            parser.error('Lotto non valido')
+        args.skip_mail = True
+        print('Ripresa:', home)
+    else:
+        home = Path(tempfile.mkdtemp(prefix=datetime.now().strftime('%Y-%m-%d_%H-%M-%S_'), dir=batches))
+        print('Lotto:', home, flush=True)
+        for name in ('config', 'profile'):
+            (home/name).symlink_to(root/name, target_is_directory=True)
+        (home/'data').mkdir()
+        (home/'data/jobs.db').touch()
     os.environ['JOB_AGENT_HOME'] = str(home)
     # Configuration paths are bound at import time.
     from .persistence.database import connect, ROOT
