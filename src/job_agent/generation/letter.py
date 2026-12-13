@@ -8,9 +8,12 @@ from job_agent.generation.pdf import letter_pdf
 PROVIDER,MODEL,ask=gateway('letter')
 
 def write_letter(items,j,md,cv,folder):
+    from .cv import public_text
+    from job_agent.nlp.retrieval import skills
     short=any('300 parole' in x for x in items)
     task='Write a first-person motivation response without salutation, maximum 270 words, explaining suitability and contribution.' if short else 'Write only the body of an English cover letter, 160-240 words, no heading, greeting or signature.'
     instruction=task+prompt('letter')+'''
+Never include source IDs. Mention only technologies explicitly present in the CV.
 Name the target company in a complete first sentence. Write plain, concise English.
 Avoid formulaic openings such as "the part of the vacancy" and "what stands out".
 Use one or two relevant examples from the CV. Never repeat the same example.
@@ -28,8 +31,11 @@ Do not invent scale, ownership, real-time work, startup experience or availabili
         else:
             with httpx.Client(trust_env=False,timeout=120) as client:
                 response=ask(client,instruction,obj({'body':STRING}),payload)
-        body=response['body'].strip()
+        body=public_text(response['body'])
         problems=[]
+        missing_tech=skills(body)-skills(payload['cv'])
+        if missing_tech:
+            problems.append('Omit technologies absent from CV: '+', '.join(sorted(missing_tech)))
         if j['company'].casefold() not in body.casefold():
             problems.append('Mention the target company by name.')
         if body.lower().startswith(j['title'].strip().lower()+'.'):
