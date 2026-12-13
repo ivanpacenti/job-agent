@@ -78,7 +78,7 @@ def public_text(text):
     return text.strip()
 
 
-def check(plan,ev,work,*,omit_profile=False):
+def check(plan,ev,work,*,omit_profile=False,drop_skills=False):
     validate(plan,SCHEMA)
     skills=[]
     chosen={}
@@ -94,6 +94,12 @@ def check(plan,ev,work,*,omit_profile=False):
             proof=' '.join(ev[k]['text'] for k in refs)
             missing=grounding.gaps(text,proof)+sorted(technologies(text)-technologies(proof))
             contexts={ev[k].get('context') for k in refs}
+            if drop_skills and kind=='skills' and (
+                missing or contexts.intersection({'aspiration','theory'})
+                or not re.search(r'(?<![\w+#])'+re.escape(text)+r'(?![\w+#])',proof,re.I)
+            ):
+                print('Competenza omessa per mancanza di prova:',text)
+                continue
             if missing or contexts.intersection({'aspiration','theory'}):
                 raise ValueError('Affermazione senza prova diretta: '+str(missing)+' '+text[:80])
             if re.search(r'\b(professionally|professional experience|at work)\b',text,re.I) and 'work' not in contexts:
@@ -141,8 +147,11 @@ def generate(cv,job,v,contact,folder):
         except ValueError as exc:
             if attempt or file.exists():
                 # Validate every remaining field again. Never publish an invalid bullet.
-                summary,skills,selected,audit=check(plan,ev,work,omit_profile=True)
-                print('Profilo iniziale omesso, prove insufficienti:',exc)
+                try:
+                    summary,skills,selected,audit=check(plan,ev,work,drop_skills=True)
+                except ValueError as remaining:
+                    summary,skills,selected,audit=check(plan,ev,work,omit_profile=True,drop_skills=True)
+                    print('Profilo iniziale omesso, prove insufficienti:',remaining)
                 break
             print('Secondo tentativo CV:',exc)
             payload['correction']=str(exc)
