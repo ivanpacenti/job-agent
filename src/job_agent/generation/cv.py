@@ -15,6 +15,7 @@ PROVIDER,MODEL,ask=gateway('cv')
 CLAIM = obj(dict(text=STRING, sources=array(STRING)))
 SCHEMA = obj(dict(profile=CLAIM, skills=array(CLAIM), bullets=array(CLAIM)))
 PROMPT=prompt('cv') + '''
+Never include source IDs in text. Use only the sources array for citations.
 Use ranked_ids as relevance suggestions, never as proof. Distinguish work, academic and
 personal contexts. Never upgrade coursework to professional use. Avoid adjacent technology
 phrases, scale, startup or ownership claims without direct sources. For finance systems,
@@ -70,14 +71,23 @@ def numbers(s):
     return set(re.findall(r'(?<!\w)\d+(?:[.,]\d+)*%?',s))
 
 
-def check(plan,ev,work):
+def public_text(text):
+    text = re.sub(r'\s*\[\s*L\d+(?:\s*[,;]\s*L?\d+)*\s*\]', '', text)
+    if re.search(r'\bL\d+\b', text):
+        raise ValueError('Riferimento interno nel testo')
+    return text.strip()
+
+
+def check(plan,ev,work,*,omit_profile=False):
     validate(plan,SCHEMA)
     skills=[]
     chosen={}
     audit=[]
     for kind,items in [('profile',[plan['profile']]),('skills',plan['skills']),('bullets',plan['bullets'])]:
+        if omit_profile and kind=='profile':
+            continue
         for item in items:
-            text=' '.join(item['text'].split())
+            text=public_text(' '.join(item['text'].split()))
             refs=item['sources']
             if not text or not refs or any(k not in ev for k in refs):
                 raise ValueError('Prova mancante: '+text[:70])
@@ -106,7 +116,7 @@ def check(plan,ev,work):
             raise ValueError('Esperienza recente omessa: '+ev[k]['text'])
     if not skills or not chosen:
         raise ValueError('Competenze o attività assenti')
-    return audit[0]['text'],skills,chosen,audit
+    return ('' if omit_profile else audit[0]['text']),skills,chosen,audit
 
 
 def generate(cv,job,v,contact,folder):
@@ -130,7 +140,10 @@ def generate(cv,job,v,contact,folder):
             break
         except ValueError as exc:
             if attempt or file.exists():
-                raise
+                # Validate every remaining field again. Never publish an invalid bullet.
+                summary,skills,selected,audit=check(plan,ev,work,omit_profile=True)
+                print('Profilo iniziale omesso, prove insufficienti:',exc)
+                break
             print('Secondo tentativo CV:',exc)
             payload['correction']=str(exc)
     file.write_text(json.dumps(plan,ensure_ascii=False,indent=2))
@@ -148,7 +161,7 @@ def generate(cv,job,v,contact,folder):
     for n,p,b in [(3,2,2),(3,2,1),(3,1,1),(2,1,1),(1,1,1),(1,0,0)]:
         out=['# '+lines[0].strip().title(),' | '.join(str(x) for x in
              [lines[2].removeprefix('Professional base: ').strip(),contact.get('email'),contact.get('phone')] if x),
-             '## Profile',summary,'## Experience']
+             *(['## Profile',summary] if summary else []),'## Experience']
         for k in work[:2]:
             out.append('### '+title(k))
             out.extend('- '+s for s in selected.get(k,[])[:n])
