@@ -12,7 +12,7 @@ from job_agent.matching.analyzer import category,review
 
 from job_agent.generation.letter import write_letter
 from job_agent.persistence.archive import publish
-def prepare(db,ident,cv,prefs,contact,output,letter=False,refresh=False):
+def prepare(db,ident,cv,prefs,contact,output,letter=False,refresh=False,*,schedule_draft=False):
     if not ident.isdigit():
         raise ValueError('ID non valido')
     j=db.execute('SELECT * FROM jobs WHERE id=?',(ident,)).fetchone()
@@ -28,7 +28,12 @@ def prepare(db,ident,cv,prefs,contact,output,letter=False,refresh=False):
         raise ValueError(f'Valutazioni salvate: {count}. Nessuna valida per gli input correnti. Aggiungi --refresh oppure esegui:\nuv run job-agent match {ident}')
     if v['deadline_iso'] and v['deadline_iso']<date.today().isoformat():
         raise ValueError('Scadenza superata')
-    if 'incompatibile' in (v['eligibility'],v['logistics']):
+    if schedule_draft:
+        from job_agent.shortlist import schedule_only
+        if not schedule_only(v):
+            raise ValueError('Conflitto non limitato all’orario')
+        v = dict(v, flags=[*v['flags'], 'Solo bozza: orario incompatibile da discutere'])
+    if v['eligibility']=='incompatibile' or (v['logistics']=='incompatibile' and not schedule_draft):
         raise ValueError('Vincolo incompatibile. '+ ' '.join(v['flags']))
     folder=folder_for(output/".staging",j,datetime.now().astimezone())
     md,pdf=generate(cv,j,v,contact,folder)
