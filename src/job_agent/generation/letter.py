@@ -45,8 +45,9 @@ Do not invent scale, ownership, real-time work, startup experience or availabili
         if any(t in body.lower() for t in ('the part of the vacancy','what stands out to me')):
             problems.append('Remove stock phrases.')
         for sentence in re.split(r'(?<=[.!?])\s+',body):
-            if re.search(r"\b(?:I(?:'ve|’ve| have)? (?:worked|built|implemented|developed|integrated|automated|managed|designed)|my background|my experience (?:in|with)|this experience (?:gave|involved))\b",sentence,re.I):
-                missing=gaps(sentence,md)
+            past=re.search(r"\b(?:I(?:'ve|’ve| have)? (?:worked|built|implemented|developed|integrated|automated|managed|designed)|my background|my experience (?:in|with)|this experience (?:gave|involved))\b",sentence,re.I)
+            if past:
+                missing=gaps(sentence[past.start():],md)
                 if missing:
                     problems.append('Remove unsupported terms: '+', '.join(missing))
         if not problems:
