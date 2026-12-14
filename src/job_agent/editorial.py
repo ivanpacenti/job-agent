@@ -35,11 +35,23 @@ a hiring probability. Strong 85-100, Good 70-84, Stretch 50-69, Weak 25-49,
 Not recommended 0-24. Give deadline as YYYY-MM-DD only when explicitly stated
 as the application deadline, otherwise an empty string.
 """
-STRATEGY = PREVIOUS_STRATEGY.replace(
+INDEXED_STRATEGY = PREVIOUS_STRATEGY.replace(
     'give a short exact contiguous quote from the vacancy in quote',
     'select the most relevant vacancy passage ID (V...) in passage. '
     'Never translate or transcribe a quote. Use only candidate evidence IDs (L...) in sources'
 )
+
+
+STRATEGY = INDEXED_STRATEGY + """
+Respect alternatives and nice-to-have sections. Never penalize missing optional
+tools as hard gaps or invent language requirements. Do not equate professional
+development or pilot distribution with production rollout. Count each project
+only once. Report reasons, screening, questions and gaps in Italian.
+"""
+
+
+class ReviewFailure(ValueError):
+    """Complete feedback for the local queue."""
 
 
 def passages(description):
@@ -68,8 +80,13 @@ technology, unsupported domains and implied ownership. Never infer financial wor
 from ERP integration. Check that the letter complements the CV and sounds natural,
 without a sales pitch. Return pass if ready for human review, revise for material
 editorial defects, or unsupported if a claim lacks evidence. Give specific corrections
-with the problematic phrase and relevant evidence. Do not ask for invented claims."""
-REVIEW = obj(dict(verdict=choices(['pass','revise','unsupported']),notes=array(STRING)))
+with the problematic phrase and relevant evidence. Do not ask for invented claims.
+Only block for substantive issues. Pass with notes for minor stylistic suggestions.
+Use target letter if the CV can stay unchanged, cv for CV only, both if necessary.
+For any rejection, quote the exact offending text first in notes, explain in Italian
+and supply a minimal supported correction. Distinguish pilot from public launch.
+A fact supported by evidence but omitted from the CV is not a contradiction."""
+REVIEW = obj(dict(verdict=choices(['pass','revise','unsupported']),target=choices(['cv','letter','both']),notes=array(STRING)))
 
 
 def preferences():
@@ -103,7 +120,7 @@ def location(job,profile,prefs,style,strategy=STRATEGY):
 
 
 def saved(job,profile,prefs,style):
-    for strategy in (STRATEGY,PREVIOUS_STRATEGY):
+    for strategy in (STRATEGY,INDEXED_STRATEGY,PREVIOUS_STRATEGY):
         path = location(job,profile,prefs,style,strategy)
         if path and path.is_file():
             return json.loads(path.read_text())
@@ -149,12 +166,19 @@ def plan(client,job,profile,prefs,style,*,reuse=True):
 def write(client,folder,job,profile,prefs,contact,v,strategy,style):
     folder.mkdir(parents=True,exist_ok=True)
     full = source(job,profile,prefs,style)
-    context = dict(strategy=strategy,style=style)
+    # Cached analysis may infer unsupported scope. Supply only original vacancy
+    # spans and candidate evidence references for prioritization.
+    focus = [dict(quote=x['quote'],sources=x['sources'])
+             for group in ('direct','transferable') for x in strategy.get(group,[])]
+    context = dict(strategy=dict(focus=focus),style=style,
+                   scope="Preserve pilot, staging, local and academic scope. Only claim production when explicit.")
+    rewrite_cv = True
     reviews = []
     for attempt in range(2):
-        md,pdf = cv.generate(profile,job,v,contact,folder,fresh=True,editorial=context)
-        (folder/'CV.md').write_text(md)
-        (folder/'CV.pdf').write_bytes(pdf)
+        if rewrite_cv:
+            md,pdf = cv.generate(profile,job,v,contact,folder,fresh=True,editorial=context)
+            (folder/'CV.md').write_text(md)
+            (folder/'CV.pdf').write_bytes(pdf)
         name = letter.write_letter(v.get('checklist',[]),job,md,profile,folder,fresh=True,
                                    editorial=dict(context,evidence=full['evidence']))
         body = (folder/(name+'.txt')).read_text()
@@ -164,8 +188,11 @@ def write(client,folder,job,profile,prefs,contact,v,strategy,style):
         (folder/'Editorial.json').write_text(json.dumps(dict(strategy=strategy,reviews=reviews),indent=2))
         if decision['verdict']=='pass':
             return md,name
+        rewrite_cv = decision['target'] != 'letter'
         context.update(previous=draft,corrections=decision['notes'])
-    raise ValueError('Revisione non superata. '+ ' '.join(decision['notes'])[:150])
+    target = {'letter':'Lettera','cv':'CV','both':'CV e lettera'}[decision['target']]
+    notes = ' | '.join(decision['notes']) or 'Nessuna motivazione fornita'
+    raise ReviewFailure(f'Revisione non superata. {target} · {notes} · {folder / "Editorial.json"}')
 
 
 def run(db,row,profile,prefs,contact,*,assess_only=False):
@@ -178,7 +205,7 @@ def run(db,row,profile,prefs,contact,*,assess_only=False):
         raise ValueError('Scadenza superata')
     style = preferences()
     with httpx.Client(timeout=180,trust_env=False) as client:
-        strategy = plan(client,job,profile,prefs,style)
+        strategy = plan(client,job,profile,prefs,style,reuse=not assess_only)
         if strategy.get('deadline') and strategy['deadline'] < date.today().isoformat():
             raise ValueError('Scadenza superata')
         if assess_only:
