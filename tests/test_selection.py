@@ -110,3 +110,29 @@ class Selection(unittest.TestCase):
                                      editorial=dict(evidence=cv.parse(PROFILE)[2]))
             self.assertIn('mobile role',(Path(tmp)/(name+'.txt')).read_text())
             self.assertEqual(ask.call_count,2)
+
+    def test_sparse_mobile_composition(self):
+        profile=PROFILE.replace('- Automated documentation with Python.', '''- Developed automation solutions used by other engineers in a medical technology company.
+- Automated software documentation generation with Python and GitHub Actions.
+- Integrated release pipelines with Nexus using Python and Docker.
+- Used Playwright for browser automation and document processing.''')
+        ev=cv.parse(profile)[2]
+        def item(fragment,text=None):
+            k=next(k for k,v in ev.items() if fragment in v['text'])
+            return dict(text=text or ev[k]['text'],sources=[k])
+        plan=dict(profile=item('Flutter','Experience using Flutter.'),
+                  bullets=[item('automation solutions'),item('Flutter')],
+                  skills=[item(t,t) for t in ('Flutter','Python','Docker','Playwright','GitHub Actions')])
+        job=dict(title='Mobile engineer',company='Example',description='Flutter and automated testing')
+        with tempfile.TemporaryDirectory() as tmp, patch.object(cv,'ROOT',Path(tmp)), patch.object(
+                cv,'gateway',return_value=('openai','test',lambda *args:plan)):
+            md,pdf=cv.generate(profile,job,dict(requirements=[]),{},Path(tmp),fresh=True,editorial={})
+            report=json.loads((Path(tmp)/'CV_coverage.json').read_text())
+        self.assertNotIn('automation solutions used by',md)
+        self.assertGreaterEqual(report['bullets_by_entry']['L5'],2)
+        self.assertGreater(report['summary_words'],10)
+        self.assertGreater(report['utilization'],0)
+        self.assertLessEqual(report['utilization'],1)
+        self.assertEqual(report['pages'],1)
+        self.assertIn('Mobile: Flutter',md)
+        self.assertIn('Cloud & DevOps:',md)
