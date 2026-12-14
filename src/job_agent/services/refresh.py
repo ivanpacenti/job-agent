@@ -1,6 +1,9 @@
 """Dashboard batches. Check estimated spend before each paid request."""
 from contextlib import closing
 import json
+from datetime import date
+from urllib.parse import urlsplit
+from .recovery import norm, city, CLOSED
 import os
 import time
 import httpx
@@ -8,9 +11,8 @@ import httpx
 from job_agent.config import ROOT
 from job_agent.persistence.database import connect
 from job_agent.persistence.jobs import save
-from job_agent.persistence.reviews import cached, category, profile
+from job_agent.persistence.reviews import cached, profile
 from job_agent.providers.metrics import usage
-from job_agent.matching.analyzer import review
 from job_agent.ingestion.web import import_mail, search
 from job_agent.shortlist import BOARDS, discover as ashby, scores, exclusion, danish_required
 from job_agent.ingestion.boards import collect, EXCLUDE
@@ -40,8 +42,9 @@ def selection(db,hidden,cv,prefs,*,v7=False):
             plan = editorial.saved(job,cv,prefs,style)
             if not plan or plan['band'] not in editorial.BANDS[:3] or (value and exclusion(value,False)):
                 continue
-            score = scores(job,value)[0] if value else 0
-            ready.append((editorial.BANDS.index(plan['band'])*200-score,job['id']))
+            if plan.get('deadline') and plan['deadline'] < date.today().isoformat():
+                continue
+            ready.append((-plan.get('match',100-20*editorial.BANDS.index(plan['band'])),job['id']))
             continue
         if (not value or value['eligibility']!='compatibile' or value['priority']=='bassa'
                 or exclusion(value,False)):
@@ -135,6 +138,42 @@ def history(db):
     return result
 
 
+def usable(row,item):
+    if item.get('status')!='review' or str(item.get('id'))!=str(row['id']):
+        return False
+    for field in ('company','title'):
+        expected=norm(row[field] or '')
+        found=norm(item.get(field+'_found') or item.get(field) or '')
+        if not expected or norm(item.get(field) or '')!=expected or found not in (
+                {expected,expected+' nordic'} if field=='company' else {expected}):
+            return False
+    text=(item.get('description') or '').strip()
+    if len(text)<400 or any(w in text.casefold() for w in CLOSED):
+        return False
+    try:
+        link=urlsplit(item.get('url') or '')
+        if link.scheme not in ('http','https') or not link.hostname:
+            return False
+        if item.get('validThrough') and date.fromisoformat(item['validThrough'][:10])<date.today():
+            return False
+    except (TypeError,ValueError):
+        return False
+    expected=city(dict(row).get('email_location'))
+    places=item.get('cities') or item.get('location')
+    cities={city(x) for x in (places if isinstance(places,list) else [places])}-{''}
+    return not expected or not cities or expected in cities
+
+
+def import_pending(db,past,hidden):
+    count=0
+    for row in db.execute("SELECT * FROM jobs WHERE trim(coalesce(description,''))='' AND coalesce(fetch_status,'')!='closed'").fetchall():
+        ident=str(row['id'])
+        ts,item=past.get(ident,(0,{}))
+        if ident not in hidden and ts and ts>=time.time()-7*86400 and usable(row,item):
+            count+=save(db,row,item,'web-auto')
+    return count
+
+
 def diagnosis(job, past):
     if job['fetch_status']=='closed':
         return 'Annuncio chiuso',None
@@ -143,21 +182,18 @@ def diagnosis(job, past):
     if not all((job[k] or '').strip() not in ('','?') for k in ('company','title')):
         return 'Azienda o titolo assente',None
     ts,r = past.get(str(job['id']),(0,{}))
+    if r.get('status')=='review' and ts and ts+86400<=time.time():
+        return '',None
+    if r.get('status')=='review' and not usable(job,r):
+        return 'Fonte non valida. Nuova ricerca disponibile dopo 24 ore',None
     if r.get('status')=='review':
         if (job['title']==r.get('title') and job['company']==r.get('company')
                 and r.get('description') and r.get('url') and str(job['id'])==str(r.get('id'))):
-            return 'Verifica la fonte prima di approvare',dict(url=r['url'],text=r['description'])
+            return 'Importazione automatica al prossimo aggiornamento',dict(url=r['url'],text=r['description'])
         return 'Corrispondenza da ricontrollare',None
     if ts and ts+86400>time.time():
         return 'Ultima ricerca senza conferma. Riprova dopo 24 ore',None
     return '',None
-
-
-def approve(db,job):
-    _,candidate = diagnosis(job,history(db))
-    if not candidate or not save(db,job,dict(description=candidate['text'],url=candidate['url']),'manual'):
-        raise ValueError('Descrizione non disponibile o già aggiornata')
-    return 'Descrizione approvata'
 
 
 def enrich(db,client,row):
@@ -169,11 +205,11 @@ def enrich(db,client,row):
     with db:
         db.execute('CREATE TABLE IF NOT EXISTS v4_search(id TEXT PRIMARY KEY, ts INTEGER, payload TEXT)')
         db.execute('INSERT OR REPLACE INTO v4_search VALUES(?,?,?)',(row['id'],int(time.time()),json.dumps(result)))
-    if trusted(row,result):
+    if usable(row,result):
         result['status']='verified'
     if result['status']=='verified':
         save(db,row,result,'web')
-    return result['status']
+    return 'non confermata' if result['status']=='review' else result['status']
 
 
 def batch(action,budget,hidden,update):
@@ -184,7 +220,11 @@ def batch(action,budget,hidden,update):
         def progress(stage,done,total):
             update(dict(stage=stage,done=done,total=total,usd=round(client.spent,6),
                         elapsed=int(time.monotonic()-start),errors=errors[-5:],counts=dict(counts)))
-        if action in ('recover','sync','web','all'):
+        if action in ('recover','sync','web','all','all7','top7'):
+            imported=import_pending(db,history(db),hidden)
+            if imported:
+                counts['automatiche']=imported
+        if action in ('recover','sync','web','all','all7'):
             progress('Recupero locale',0,1)
             counts.update({k:v for k,v in recover(db,ROOT,history(db),hidden).items() if v})
             progress('Recupero locale',1,1)
@@ -209,25 +249,8 @@ def batch(action,budget,hidden,update):
         cv,prefs = profile()
         if action in ('top','top7'):
             return generate_top(db,client,hidden,cv,prefs,progress,counts,errors,v7=action=='top7')
-        if action=='all7':
-            from job_agent import editorial
-            style=editorial.preferences()
-            jobs=[dict(r) for r in db.execute("SELECT * FROM jobs WHERE fetch_status='retrieved' AND trim(description)!=''")
-                  if r['id'] not in hidden and r['title'] and not EXCLUDE.search(r['title'])]
-            skip=duplicates(jobs)
-            jobs=[j for j in jobs if j['id'] not in skip and not editorial.saved(j,cv,prefs,style)]
-            for i,j in enumerate(jobs):
-                progress('Valutazione V7',i,len(jobs))
-                try:
-                    result=editorial.plan(client,j,cv,prefs,style)
-                    counts[result['band']]=counts.get(result['band'],0)+1
-                except StopBatch as exc:
-                    progress('Valutazione V7',i,len(jobs))
-                    return str(exc)
-                except (ValueError,TypeError,KeyError,OSError,httpx.HTTPError) as exc:
-                    errors.append(j['id']+' · '+type(exc).__name__)
-            progress('Valutazione V7',len(jobs),len(jobs))
-            return 'Conclusa con errori' if errors else 'Elaborazione conclusa'
+        from job_agent import editorial
+        style=editorial.preferences()
         phases = ['web','all'] if action=='sync' else [action]
         for phase in phases:
             web = phase=='web'
@@ -237,7 +260,7 @@ def batch(action,budget,hidden,update):
             jobs = [dict(r) for r in db.execute('SELECT * FROM jobs ORDER BY id')
                     if r['id'] not in hidden and r['fetch_status']!='closed']
             if not web:
-                jobs.sort(key=lambda j:not (j['description'] and cached(db,j,cv,prefs)))
+                jobs.sort(key=lambda j:not (j['description'] and editorial.saved(j,cv,prefs,style)))
                 skip = duplicates(jobs)
                 if skip:
                     counts['duplicati'] = len(skip)
@@ -253,7 +276,7 @@ def batch(action,budget,hidden,update):
                 if web:
                     if not diagnosis(row,past)[0]:
                         rows.append(row)
-                elif row['fetch_status']=='retrieved' and (row['description'] or '').strip() and not cached(db,row,cv,prefs):
+                elif row['fetch_status']=='retrieved' and (row['description'] or '').strip() and row['title'] and not editorial.saved(row,cv,prefs,style):
                     rows.append(row)
             if not web and rows and not cv:
                 raise ValueError('Profilo assente')
@@ -263,7 +286,7 @@ def batch(action,budget,hidden,update):
                     if web:
                         label = enrich(db,client,row)
                     else:
-                        review(db,client,row,category(row['title'],row['description']),cv,prefs)
+                        editorial.plan(client,row,cv,prefs,style)
                         label = 'valutate'
                 except StopBatch as exc:
                     progress(stage,i,len(rows))

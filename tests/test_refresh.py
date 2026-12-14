@@ -59,21 +59,39 @@ class RefreshTests(unittest.TestCase):
 
     def test_proposed_description(self):
         def search(client,job,key,result):
-            result.update(status='review',description='Verify me',url='https://example.org')
+            result.update(status='review',description='Developer work. '*40,url='https://example.org')
         with patch.dict('os.environ',OPENAI_API_KEY='fake'), patch.object(refresh,'search',side_effect=search) as mocked:
             for _ in range(2):
                 refresh.batch('web',1,set(),lambda p:None)
             self.assertEqual(mocked.call_count,1)
         with closing(database.connect()) as db:
             job = db.execute('SELECT * FROM jobs').fetchone()
-            self.assertFalse(job['description'])
-            refresh.approve(db,job)
-            self.assertEqual(db.execute('SELECT description FROM jobs').fetchone()[0],'Verify me')
+            self.assertEqual(job['description'],'Developer work. '*40)
+            self.assertEqual(job['fetch_status'],'retrieved')
+
+    def test_pending_on_analysis(self):
+        import time
+        item=dict(id='1',company='Example',title='Developer',status='review',
+                  description='Developer work. '*40,url='https://example.org')
+        with closing(database.connect()) as db,db:
+            db.execute('CREATE TABLE IF NOT EXISTS v4_search(id TEXT PRIMARY KEY, ts INTEGER, payload TEXT)')
+            db.execute('INSERT INTO v4_search VALUES(?,?,?)',('1',int(time.time()),json.dumps(item)))
+        with patch.object(refresh,'profile',return_value=('CV','')),patch('job_agent.editorial.plan') as plan:
+            refresh.batch('all7',1,set(),lambda p:None)
+            self.assertEqual(plan.call_args.args[1]['description'],item['description'])
+
+    def test_conflicts(self):
+        row=dict(id='1',company='Example',title='Developer',email_location='Copenhagen')
+        item=dict(row,status='review',description='Developer work. '*40,url='https://example.org')
+        self.assertTrue(refresh.usable(row,item))
+        for edit in (dict(company_found='Other'),dict(title_found='Writer'),dict(cities=['Rome']),
+                     dict(description='short'),dict(validThrough='2001-01-01'),dict(id='2')):
+            self.assertFalse(refresh.usable(row,item|edit))
 
     def test_full(self):
         direct = [('2','Engineer','New','Docker','https://example.org','{}')]
         events = []
-        with patch.object(refresh,'discover',return_value=direct),patch.object(refresh,'import_mail'),patch.object(refresh,'profile',return_value=('CV','')),patch.object(refresh,'cached',return_value=None),patch.object(refresh,'review') as review:
+        with patch.object(refresh,'discover',return_value=direct),patch.object(refresh,'import_mail'),patch.object(refresh,'profile',return_value=('CV','')),patch.object(refresh,'cached',return_value=None),patch('job_agent.editorial.plan') as review:
             refresh.batch('sync',1,{'1'},events.append)
             review.assert_called_once()
             self.assertEqual(events[-1]['counts'],{'nuove':1,'valutate':1})
