@@ -6,7 +6,7 @@ from time import perf_counter
 
 from sklearn.metrics.pairwise import cosine_similarity
 from .config import ROOT
-from .nlp import runtime
+from .nlp import runtime, claims as atomic
 from .nlp.retrieval import model
 from .verification.letter import verify
 
@@ -32,7 +32,8 @@ def audit(folder, profile, pool):
             return next((k for k,i in enumerate(indices,1) if texts[i] in expected),None)
         details.append(dict(claim=claim,tfidf=hit(base),hybrid=hit(hybrid) if runtime.STATUS.get('embed') in ('cpu','mps') else None,
                             sources=[texts[i] for i in hybrid],
-                            cited_nli=runtime.assess(' '.join(row['evidence'].values()),claim)))
+                            raw_nli=runtime.assess(' '.join(row['evidence'].values()),claim),
+                            cited_nli=atomic.assess(' '.join(row['evidence'].values()),claim)))
     letter=None
     for name in ('Cover_letter.txt','Motivation.txt'):
         src=folder/'internal'/name
@@ -81,6 +82,10 @@ def main():
     output=ROOT/'data/draft-benchmark.json'
     output.parent.mkdir(exist_ok=True)
     stats=summary(result)
+    from collections import Counter
+    stats['transitions']=dict(Counter(
+        c['raw_nli']['label']+' -> '+c['cited_nli']['label']
+        for d in result for c in d['claims'] if c.get('raw_nli') and c.get('cited_nli')))
     if runtime.STATUS.get('embed') not in ('cpu','mps'):
         stats['hybrid']='non disponibile'
     stats['pool_size']=len(pool)
