@@ -1,4 +1,4 @@
-import hashlib,json,os
+import hashlib,json,os,re
 from job_agent.config import ROOT
 import httpx
 from job_agent.config import prompt
@@ -19,6 +19,8 @@ Avoid formulaic openings such as "the part of the vacancy" and "what stands out"
 Use one or two relevant examples from the CV. Never repeat the same example.
 Focus on tasks, not technology lists. For ML evaluation, explain an experiment and
 what was measured. For finance systems, prioritize ERP or tax software if present.
+Keep ERP work distinct from finance. Never infer accounting records or financial
+controls from equipment integration. Respect job dates. Do not emphasize weaknesses.
 Do not invent scale, ownership, real-time work, startup experience or availability.'''
     payload=dict(company=j['company'],role=j['title'],ad=j['description'],cv=md[md.index('## '):])
     digest=hashlib.sha256(json.dumps([instruction,payload,MODEL,PROVIDER],sort_keys=True).encode()).hexdigest()
@@ -26,7 +28,7 @@ Do not invent scale, ownership, real-time work, startup experience or availabili
     key=folder_cache/(digest+'.json')
     from job_agent.nlp.grounding import gaps
     for attempt in range(2):
-        if key.is_file():
+        if not attempt and key.is_file():
             response=json.loads(key.read_text())
         else:
             with httpx.Client(trust_env=False,timeout=120) as client:
@@ -42,19 +44,20 @@ Do not invent scale, ownership, real-time work, startup experience or availabili
             problems.append('Start with a complete sentence.')
         if any(t in body.lower() for t in ('the part of the vacancy','what stands out to me')):
             problems.append('Remove stock phrases.')
-        for sentence in body.split('. '):
-            if any(t in sentence.lower() for t in ('i worked','i built','i implemented','my background','i developed')):
+        for sentence in re.split(r'(?<=[.!?])\s+',body):
+            if re.search(r"\b(?:I(?:'ve|’ve| have)? (?:worked|built|implemented|developed|integrated|automated|managed|designed)|my background|my experience (?:in|with)|this experience (?:gave|involved))\b",sentence,re.I):
                 missing=gaps(sentence,md)
                 if missing:
                     problems.append('Remove unsupported terms: '+', '.join(missing))
-        if not problems or key.exists():
+        if not problems:
             break
         if attempt:
-            print('Lettera da controllare:', *problems)
+            raise ValueError('Lettera non validata: '+' | '.join(problems))
+        # Never reuse a rejected cache entry on the correction attempt.
         payload['correction']=problems
     if not body or len(body.split())>300:
         raise ValueError('Lettera vuota o troppo lunga. CV salvato.')
-    if not key.exists():
+    if attempt or not key.exists():
         folder_cache.mkdir(mode=0o700,parents=True,exist_ok=True)
         tmp=key.with_suffix(f'.{os.getpid()}.tmp')
         tmp.write_text(json.dumps(response))
