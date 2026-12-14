@@ -49,3 +49,38 @@ class Comparison(unittest.TestCase):
             rows=json.loads((root/'summary.json').read_text())['results']
             self.assertEqual(len(rows),2)
             self.assertFalse(any(r['success'] for r in rows))
+
+    def test_literal_coordination(self):
+        claim='I integrated the mobile client with REST APIs.'
+        with patch('job_agent.nlp.runtime.assess',return_value=dict(label='neutral',confidence=.99)) as net:
+            for proof in (claim,claim[:-1]+' and migrated backend functionality to Laravel.'):
+                self.assertEqual(assess(proof,claim)['atoms'][0]['method'],'literal')
+            net.assert_not_called()
+            for proof in ('I did not integrate the mobile client with REST APIs.',
+                          claim[:-1]+' and migrated it only in theory.'):
+                self.assertEqual(assess(proof,claim)['label'],'neutral')
+
+    def test_finance_scope(self):
+        from job_agent.nlp.grounding import gaps
+        self.assertTrue(gaps('automating financial data workflows','automated documents and integrated ERP'))
+        self.assertFalse(gaps('financial records','processed financial records'))
+
+    def test_letter_correction_and_rejection(self):
+        from job_agent.generation import letter
+        with tempfile.TemporaryDirectory() as d, patch.object(letter,'ROOT',Path(d)), patch.object(letter,'ask') as ask, patch.object(letter,'letter_pdf',return_value=b'pdf'):
+            folder=Path(d)
+            args=([],dict(company='Example',title='Engineer',description='ERP'),'## Experience\nI integrated equipment with ERP.', 'Ivan',folder)
+            bad=dict(body='At Example I integrated equipment with ERP, updating financial records.')
+            good=dict(body='I would support financial controls at Example.')
+            ask.return_value=bad
+            with self.assertRaises(ValueError):
+                letter.write_letter(*args)
+            self.assertFalse((folder/'Cover_letter.txt').exists())
+            ask.side_effect=[bad,good]
+            letter.write_letter(*args)
+            self.assertIn(good['body'],(folder/'Cover_letter.txt').read_text())
+            cache=next(folder.rglob('*.json'))
+            cache.write_text(json.dumps(bad))
+            ask.side_effect=[good]
+            letter.write_letter(*args)
+            self.assertEqual(json.loads(cache.read_text()),good)
