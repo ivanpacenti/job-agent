@@ -113,7 +113,24 @@ class TransferTest(unittest.TestCase):
             self.value['direct']=[dict(point,**edit)]
             self.assertEqual(self.check(),'Weak match')
 
+    def test_partial(self):
+        self.value['direct'][0]['quote']='Swift'
+        self.assertEqual(self.check(),'Weak match')
+        self.assertEqual(self.value['direct'],[])
+        self.assertTrue(self.value['questions'])
+
+    def test_typography(self):
+        self.ad=self.ad.replace('backend services','backend–services')
+        self.value['direct'][0]['quote']='backend-services'
+        self.assertEqual(self.check(),'Stretch opportunity')
+
+    def test_error_detail(self):
+        from job_agent.services.refresh import batch_error
+        self.assertEqual(batch_error('7','Matching',ValueError('Fonte assente')),
+                         '7 · Matching · ValueError · Fonte assente')
+
     def test_invalid_reference(self):
+        self.value['transferable']=[]
         for edit in (dict(quote='Swift'),dict(sources=['L99'])):
             self.value['direct']=[dict(weight='core',quote='backend services',sources=['L8']) | edit]
             with self.assertRaises(ValueError):
