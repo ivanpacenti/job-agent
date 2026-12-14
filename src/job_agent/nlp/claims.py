@@ -42,8 +42,18 @@ def split(text):
 
 def assess(premise,text):
     atoms=[]
+    # Compare complete statements, never substrings of negated or qualified claims.
+    sources={' '.join(s.split()) for s in re.split(r'(?<=[.!?])\s+',premise)}
     for claim in split(text):
-        prediction=runtime.assess(premise,claim)
+        # Only accept a literal full sentence or the first action of an
+        # explicit first-person coordination. Keep all other atoms under NLI.
+        literal=claim in sources or any(
+            s.startswith(claim[:-1]+' and ') and claim.startswith('I ')
+            and not HEDGE.search(s) and not re.search(r'\b(?:only|theory|hypothetically|simulation)\b',s,re.I)
+            and len(split(s))>1 and claim==split(s)[0]
+            for s in sources)
+        prediction=(dict(label='entailment',confidence=1.0,method='literal')
+                    if literal else runtime.assess(premise,claim))
         if not prediction:
             return None
         atoms.append(dict(claim=claim,**prediction))
