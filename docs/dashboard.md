@@ -7,17 +7,36 @@ Il server ascolta sul Mac e non richiede login. Chiudilo dopo l'uso su un comput
 
 ## Operazioni
 
-- **Aggiorna** rilegge l'archivio locale. **Importa da Apple Mail** aggiunge gli avvisi LinkedIn. Il Mac può richiedere il permesso di leggere Mail. Per gli annunci senza descrizione serve ancora il recupero del testo separato.
+- **Aggiorna** rilegge l'archivio locale. **Importa da Apple Mail** aggiunge gli avvisi LinkedIn. Il Mac può richiedere il permesso di leggere Mail. Per gli annunci senza descrizione usa **Recupera descrizioni**.
 - **Analizza** valuta la descrizione disponibile usando il profilo corrente. Riutilizza la valutazione quando possibile.
 - **Genera candidatura** prepara i PDF e calcola il matching se manca. **Rigenera** richiede nuovi testi per entrambi i documenti e mantiene lo storico.
 - **Segna come inviata** registra una copia locale dei PDF della versione attiva. Usalo solo dopo aver inviato personalmente la candidatura.
 - **Archivia** nasconde un annuncio senza eliminarlo. La scheda Archiviate consente il ripristino. Le preferenze sono in `data/dashboard-archive`.
 
 Le operazioni confermate sono eseguite una alla volta. Puoi accodare offerte diverse e continuare a navigare. La coda conserva in memoria le ultime 30 operazioni e non riparte dopo un arresto forzato.
-Analisi e generazione possono usare API a pagamento secondo la configurazione. Il totale stimato somma le chiamate OpenAI con prezzo noto in `data/provider-calls.jsonl`, anche precedenti alla sessione. Non comprende le ricerche web o i benchmark isolati.
+Analisi e generazione possono usare API a pagamento secondo la configurazione. Il totale stimato somma le chiamate OpenAI con prezzo noto in `data/provider-calls.jsonl`, anche precedenti alla sessione. Include anche le ricerche in blocco registrate in `data/dashboard-web.jsonl`. Esclude i benchmark isolati e le ricerche avviate dalla CLI.
 
 ## Interpretazione
 
 La copertura è la percentuale arrotondata dei requisiti tecnici soddisfatti, senza pesi. I requisiti non confermati compaiono separatamente.
 Per i ruoli full-time con idoneità compatibile e logistica da confermare, la dashboard mostra la priorità tecnica disponibile. La valutazione salvata e i blocchi di generazione restano invariati.
 Le tipologie contrattuali derivano dalle parole presenti nel titolo e nella descrizione. Verificale sul testo originale.
+
+## Ripartire da zero
+
+Ferma il server e gli altri processi Job Agent prima di sostituire i dati. Esegui i comandi dalla radice del progetto.
+
+1. `uv run python -m job_agent.restart` controlla la disponibilità delle offerte Ashby senza cambiare l'archivio.
+2. `uv run python -m job_agent.restart --reset` sposta le cartelle data e applications in un backup locale, crea un database nuovo e importa Ashby e Apple Mail. Rimangono invariati profilo, prompt, credenziali e configurazione. Il reset si interrompe se Ashby non restituisce annunci. Un errore di importazione Mail durante il reset ripristina i dati precedenti.
+3. `uv run python -m job_agent.web_dashboard` avvia il server. Usa Aggiornamento completo per cercare le descrizioni e analizzare le offerte. I PDF si generano su richiesta.
+4. Per annullare il reset, ferma il server e usa `uv run python -m job_agent.restart --restore NOME_BACKUP` con il nome esatto stampato al reset. I dati correnti vengono salvati in un nuovo backup e quelli scelti tornano attivi per spostamento.
+
+## Elaborazione in blocco
+
+Le operazioni ignorano i filtri di visualizzazione ed escludono le offerte archiviate e chiuse. Non inviano candidature.
+
+- **Recupera descrizioni** usa OpenAI per cercare i testi mancanti con titolo e azienda disponibili. Una ricerca senza conferma viene riprovata dopo almeno 24 ore. Verifica la fonte delle descrizioni proposte prima di approvarle.
+- **Analizza tutte** elabora le offerte con descrizione recuperata prive di valutazione aggiornata. Usa questa azione anche dopo aver approvato una descrizione.
+- **Aggiornamento completo** importa da Ashby e Apple Mail, recupera descrizioni e valuta le offerte. Riutilizza i risultati disponibili. Le offerte già note sono identificate tramite ID.
+- La soglia iniziale di 1 USD è modificabile per singola esecuzione. Il costo stimato è verificato prima della successiva richiesta OpenAI. L'ultima risposta può superare la soglia. Se un prezzo è sconosciuto o la risposta non consente una stima, l'elaborazione si ferma. Le operazioni singole restano separate. La soglia non è un limite di fatturazione.
+- La coda mostra la fase, gli avanzamenti per offerta, la durata all'ultimo aggiornamento, la spesa stimata e gli ultimi cinque errori. Se si interrompe puoi rilanciare il comando. Le valutazioni complete rimangono nel database.
