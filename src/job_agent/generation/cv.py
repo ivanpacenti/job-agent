@@ -1,7 +1,7 @@
 """Evidence-based generation and one-page fitting."""
 from job_agent.nlp import grounding
 from . import selection
-from job_agent.nlp.retrieval import skills as technologies
+from job_agent.nlp.retrieval import TECH, skills as technologies
 import hashlib
 import json
 import re
@@ -145,6 +145,38 @@ def complete_recent(plan, evidence, required, query):
     return dict(plan,bullets=bullets)
 
 
+def repair_bullets(plan, ev, guide):
+    """Replace a technology mismatch with an exact cited bullet, never a nearby claim."""
+    bullets=[]
+    for item in plan['bullets']:
+        refs=item['sources']
+        rows=[ev[k] for k in refs if k in ev]
+        if (rows and len(rows)==len(refs) and len({r['entry'] for r in rows})==1
+                and all(r['bullet'] and r['kind'] in ('work','project') for r in rows)
+                and technologies(item['text'])-technologies(' '.join(r['text'] for r in rows))):
+            ref=max(refs,key=lambda k:guide['priority'].get(k,0))
+            text=ev[ref]['text'].strip()
+            if 0<len(text)<=260 and not re.search(r'@|https?://|^#',text):
+                item=dict(text=text,sources=[ref])
+        bullets.append(item)
+    return dict(plan,bullets=bullets)
+
+
+def fallback_summary(plan,ev,work,guide):
+    for ref in dict.fromkeys([guide['lead'], *guide['suggested'], *ev]):
+        if not ref:
+            continue
+        row=ev[ref]
+        if row['entry'] not in work[:2] or not row['bullet'] or row['context']!='work':
+            continue
+        names=re.findall(r'(?<![\w+#])(?:'+TECH+r')(?![\w+#])',row['text'],re.I)
+        names=list(dict.fromkeys(names))[:3]
+        if names:
+            stack=', '.join(names[:-1])+' and '+names[-1] if len(names)>1 else names[0]
+            return dict(plan,profile=dict(text='Experience using '+stack+'.',sources=[ref]))
+    return plan
+
+
 def generate(cv,job,v,contact,folder,*,fresh=False,editorial=None):
     lines,groups,ev,work=parse(cv)
     payload=dict(title=job['title'],company=job['company'],job=job['description'],evidence=ev,
@@ -161,7 +193,12 @@ def generate(cv,job,v,contact,folder,*,fresh=False,editorial=None):
 Include at least one separate work bullet for EACH required_employers entry.
 Use only listed evidence IDs for that employer. Keep the current role even when
 an older role is more relevant. Never combine employers in a bullet.
-Use selection.lead as a source for an early experience bullet. Include the
+Mention each employer only in its heading. Include one concrete tool and its
+purpose for the current employer. Avoid vague statements like automation solutions.
+Identify the application before referring to it. Keep pilot scope in the same bullet.
+Prioritize mobile delivery, alerts and device tests for mobile roles. For platform
+roles prefer deployment and infrastructure over unrelated app features. Choose skills
+shown in the selected experience. Use selection.lead as a source for an early experience bullet. Include the
 supported core terms there, not only in the skills section. Consider selection.project
 when it demonstrates another relevant capability. Give more room to relevant
 employers even when less recent. Avoid repeating a project description. Prefer
@@ -188,6 +225,7 @@ the most relevant bullet first per employer. Style and previous drafts are not e
                 plan=request(client,instruction,SCHEMA,payload)
         try:
             validate(plan,SCHEMA)
+            plan=repair_bullets(plan,ev,guide)
             plan=selection.enrich(plan,ev,guide)
             plan=complete_recent(plan,ev,required,query+' '+job['description'][:1200])
             summary,skills,selected,audit=check(plan,ev,work)
@@ -198,8 +236,8 @@ the most relevant bullet first per employer. Style and previous drafts are not e
                 try:
                     summary,skills,selected,audit=check(plan,ev,work,drop_skills=True)
                 except ValueError as remaining:
-                    summary,skills,selected,audit=check(plan,ev,work,omit_profile=True,drop_skills=True)
-                    print('Profilo iniziale omesso, prove insufficienti:',remaining)
+                    plan=fallback_summary(plan,ev,work,guide)
+                    summary,skills,selected,audit=check(plan,ev,work,drop_skills=True)
                 break
             print('Secondo tentativo CV:',exc)
             payload['correction']=str(exc)
@@ -249,7 +287,7 @@ the most relevant bullet first per employer. Style and previous drafts are not e
         raise ValueError('CV troppo lungo anche dopo la riduzione dei contenuti')
     folder.mkdir(parents=True,mode=0o700,exist_ok=True)
     report=selection.extraction_report(pdf,md,guide)
-    report.update(lead=guide['lead'],project=guide['project'],core=guide['core'])
+    report.update(profile_hash=hashlib.sha256(cv.strip().encode()).hexdigest(),family=guide['family'],lead=guide['lead'],project=guide['project'],core=guide['core'])
     (folder/'CV_coverage.json').write_text(json.dumps(report,indent=2))
     (folder/'Evidence.json').write_text(json.dumps([a for a in audit if a['text'] in md],ensure_ascii=False,indent=2))
     return md,pdf
