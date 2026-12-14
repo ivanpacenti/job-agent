@@ -12,7 +12,7 @@ from job_agent.persistence.database import connect
 from job_agent.persistence.reviews import profile, category
 from job_agent.services import tracking
 
-BATCH = {'web':'Recupera descrizioni','all':'Analizza tutte','sync':'Aggiornamento completo'}
+BATCH = {'recover':'Recupero locale','boards':'Importa portali','top':'Prepara fino a 5 bozze','web':'Recupera descrizioni','all':'Analizza tutte','sync':'Aggiornamento completo'}
 TITLES = {**BATCH,'approve':'Approva descrizione','import':'Importa da Apple Mail', 'match':'Analizza', 'generate':'Genera candidatura',
           'fresh':'Rigenera', 'submitted':'Registra invio', 'archive':'Archivia', 'restore':'Ripristina'}
 
@@ -100,7 +100,9 @@ class Tasks:
     def enqueue(self,action,ident,budget=None):
         if not isinstance(action,str) or action not in TITLES or not isinstance(ident,str):
             raise ValueError
-        if action in BATCH and (type(budget) not in (int,float) or not 0.01<=budget<=100):
+        if action in ('recover','boards'):
+            budget = 0
+        elif action in BATCH and (type(budget) not in (int,float) or not 0.01<=budget<=100):
             raise ValueError
         if (ident!='' if action in BATCH or action=='import' else not (ident.isascii() and ident.isdigit() and len(ident)<=64)):
             raise ValueError
