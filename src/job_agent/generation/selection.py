@@ -67,7 +67,12 @@ def brief(job, ev, work, focus, ranked):
         mobile=[r for r in recent if re.search(r'\b(?:mobile|flutter|android|ios)\b',ev[r]['text'],re.I)]
         if mobile:
             lead=mobile[0]
-            projects=[r for r in projects if re.search(signals[family],ev[r]['text'],re.I)]
+            # A web project needs a second relevant capability to justify mobile space.
+            overlap={}
+            for r in projects:
+                overlap.setdefault(ev[r]['entry'],set()).update(coverage[r] & essential)
+            projects=[r for r in projects if re.search(signals[family],ev[r]['text'],re.I)
+                      or len(overlap[ev[r]['entry']])>=2]
     if projects and (not lead or priority[projects[0]] > priority[lead]+3):
         lead = projects[0]
     return dict(family=family,lead=lead,project=projects[0] if projects else None,
@@ -113,7 +118,7 @@ def layouts(audit, ev, work, guide):
     counts=Counter()
     for row in sorted(rows,key=lambda x:x[0],reverse=True):
         score,owner,text,refs,tokens=row
-        cap=5 if owner in work[:2] else 2 if ev[owner]['kind']=='project' else 1
+        cap=6 if owner in work[:2] else 2 if ev[owner]['kind']=='project' else 1
         if counts[owner]>=cap:
             continue
         if any(o==owner and (text==t or refs==ids or
@@ -127,7 +132,13 @@ def layouts(audit, ev, work, guide):
         for _,owner,text,_,_ in kept:
             selected.setdefault(owner,[]).append(text)
         yield selected
-        for i in reversed(range(len(kept))):
+        # Sacrifice optional detail before losing a second recent work example.
+        def protected(i):
+            owner=kept[i][1]
+            if owner in work[:2]:
+                return counts[owner]<=2
+            return ev[owner]['kind']=='project' and counts[owner]==1
+        for i in sorted(reversed(range(len(kept))),key=protected):
             owner=kept[i][1]
             if owner not in work[:2] or counts[owner]>1:
                 counts[owner]-=1
