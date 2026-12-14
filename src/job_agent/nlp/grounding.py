@@ -61,7 +61,7 @@ def local(kind, path):
     return cls(path, local_files_only=True, trust_remote_code=False)
 
 
-def rank(query, evidence, limit=8):
+def rank(query, evidence, limit=8, *, benchmark=False):
     from .retrieval import model
     from sklearn.metrics.pairwise import cosine_similarity
     keys = [k for k,v in evidence.items() if v['bullet'] and v['kind'] in ('work','project')
@@ -72,6 +72,9 @@ def rank(query, evidence, limit=8):
     embed, rerank, _ = config()
     bank = model().fit_transform([query, *texts])
     scores = cosine_similarity(bank[:1],bank[1:])[0]
+    if not benchmark:
+        from .runtime import order
+        return [keys[i] for i in order(query,texts,scores,limit)]
     if embed:
         vectors = local('embed',embed).encode([query,*texts], normalize_embeddings=True)
         scores = .35*scores + .65*cosine_similarity(vectors[:1],vectors[1:])[0]
@@ -86,7 +89,10 @@ def inference(premise, claim):
     path = config()[2]
     if not path:
         return None
-    net = local('nli',path)
+    return classify(local('nli',path),premise,claim)
+
+
+def classify(net,premise,claim):
     labels = {int(i):str(v).lower() for i,v in net.model.config.id2label.items()}
     if set(labels.values()) != {'entailment','neutral','contradiction'}:
         raise ValueError('Servono etichette NLI esplicite: entailment, neutral, contradiction')
