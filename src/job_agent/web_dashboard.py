@@ -58,6 +58,26 @@ def bundles(root):
     return result
 
 
+def download_name(file):
+    role = re.sub(r'[^\w.-]+','_',file.parents[3].name).strip('_')[:80]
+    return role+'_'+file.name
+
+
+def version_info(docs,profile_text):
+    if not docs:
+        return {}
+    version=next(iter(docs.values())).parent.parent
+    meta=version/'internal/CV_coverage.json'
+    result=dict(version=version.name,stale=True)
+    if meta.is_file() and meta.resolve()==meta:
+        try:
+            expected=hashlib.sha256(profile_text.strip().encode()).hexdigest()
+            result['stale']=json.loads(meta.read_text()).get('profile_hash')!=expected
+        except (ValueError,OSError,AttributeError):
+            pass
+    return result
+
+
 def creation(docs):
     if docs:
         meta = next(iter(docs.values())).parent.parent/'job/Job.json'
@@ -131,7 +151,7 @@ def listing(root, archive):
                 url=job['source_url'] or job['url'], priority=priority, deadline=deadline,
                 **details(review,job), sent=sent, reports=reports, archived=ident in hidden,
                 original=original, created=creation(docs),
-                docs={k:v.name for k,v in docs.items()},
+                docs={k:download_name(v) for k,v in docs.items()}, **version_info(docs,cv),
                 review={k:review.get(k) for k in ('summary','flags','technical_count','eligibility','logistics','requirements')}))
     return sorted(rows,key=lambda r:(ORDER.index(r['priority']) if r['priority'] in ORDER else len(ORDER),
                                      r['deadline'] or '9999',r['company']))
@@ -195,7 +215,7 @@ class Handler(BaseHTTPRequestHandler):
             for docs, _, _ in archive.values():
                 file = docs.get(path.split('/',2)[2])
                 if file:
-                    return self.reply(file.read_bytes(),'application/pdf',file.name,path.startswith('/preview/'))
+                    return self.reply(file.read_bytes(),'application/pdf',download_name(file),path.startswith('/preview/'))
         self.send_error(404)
 
 

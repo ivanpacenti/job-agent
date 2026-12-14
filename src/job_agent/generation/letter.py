@@ -28,7 +28,12 @@ Do not invent scale, ownership, real-time work, startup experience or availabili
         request=gateway('editorial')[2]
         instruction=task+"""
 Write in natural, restrained English. Address the role and company directly.
-Open with a specific reason to join this team. Use cv_focus.lead to locate the
+Name the exact role in the opening. Use a simple, specific reason to join this team.
+For mobile roles lead with the actual mobile app and its users, then relevant tests
+or notifications. Web experience is secondary. For platform roles lead with a
+pipeline and its actual purpose. Never imply responsibility for an entire platform
+from experience with pipelines. Keep technical lists short and avoid claims of
+production rollout, user contact or tool selection unless explicitly documented. Use cv_focus.lead to locate the
 primary example in evidence. When cv_focus.core is present, name the relevant
 tools in that example where supported. Do not copy the CV bullet verbatim. In the first half, describe one
 concrete feature or task from the most relevant employer, even if it is not the
@@ -63,6 +68,13 @@ difference between pilot, commercial release, study and personal project."""
         missing_tech=skills(body)-skills(support)
         if missing_tech:
             problems.append('Omit technologies absent from CV: '+', '.join(sorted(missing_tech)))
+        if editorial is not None:
+            from .selection import role_family
+            family=role_family(j['title'])
+            if family=='mobile' and not re.search(r'\b(mobile|android|ios|flutter|react native)\b',body[:450],re.I):
+                problems.append('Introduce the mobile role and mobile work in the opening.')
+            if family=='mobile' and re.search(r'frontend ownership|your web product|web product|frontend position',body,re.I):
+                problems.append('Address the mobile team and its actual tasks, not the web role.')
         if j['company'].casefold() not in body.casefold():
             problems.append('Mention the target company by name.')
         if body.lower().startswith(j['title'].strip().lower()+'.'):
