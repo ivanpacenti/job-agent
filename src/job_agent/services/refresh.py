@@ -19,6 +19,13 @@ from job_agent.ingestion.boards import collect, EXCLUDE
 from job_agent.services.recovery import recover, trusted, duplicates, import_direct
 
 
+def batch_error(ident, stage, exc):
+    detail = type(exc).__name__
+    if isinstance(exc, ValueError) and str(exc).strip():
+        detail += ' · ' + ' '.join(str(exc).split())[:180]
+    return f'{ident} · {stage} · {detail}'
+
+
 def discover(client,boards,errors):
     return ashby(client,{**boards,'spaak':'Spaak'}) + collect(client,errors)
 
@@ -79,7 +86,7 @@ def generate_top(db,client,hidden,cv,prefs,progress,counts,errors,*,v7=False):
                 progress('Bozze',i,len(ids))
                 return str(exc)
             except (ValueError,TypeError,KeyError,OSError,httpx.HTTPError) as exc:
-                errors.append(ident+' · '+type(exc).__name__)
+                errors.append(batch_error(ident,'Bozze',exc))
             progress('Bozze',i+1,len(ids))
     finally:
         batch_client.reset(token)
@@ -293,7 +300,7 @@ def batch(action,budget,hidden,update):
                     return str(exc)
                 except (ValueError,KeyError,TypeError,IndexError,httpx.HTTPError,OSError) as exc:
                     label = 'errori'
-                    errors.append(str(row['id'])+' · '+type(exc).__name__)
+                    errors.append(batch_error(row['id'],stage,exc))
                 counts[label] = counts.get(label,0)+1
                 progress(stage,i+1,len(rows))
     return 'Conclusa con errori' if errors else 'Elaborazione conclusa'
