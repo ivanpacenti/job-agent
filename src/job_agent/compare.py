@@ -113,6 +113,8 @@ def worker():
                           devices=dict(STATUS))
         except Exception as exc:
             result.update(failed_stage=stage,error=type(exc).__name__)
+            if isinstance(exc,ValueError) and stage in ('cv','letter'):
+                result['validation_reason']=str(exc).split(':',1)[0][:100]
             print(job['id'],stage,type(exc).__name__,str(exc)[:180],flush=True)
         records=calls(log)[start:]
         result.update(seconds=round(perf_counter()-clock,3),calls=len(records),
