@@ -45,6 +45,11 @@ article,aside{min-height:320px;max-height:calc(100vh - 415px)}
 </style>
 <header><span class="logo">J</span><strong>Job Agent</strong><small>● Server locale</small><button id="refresh">Aggiorna</button></header>
 <main><div id="bar"><h1>Opportunità</h1><small id="cost"></small><button id="mail">Importa da Apple Mail</button></div>
+<div class="actions">
+<button class="primary" id="sync">Aggiornamento completo</button>
+<button id="web">Recupera descrizioni</button><button id="all">Analizza tutte</button>
+<label>Soglia USD <input id="budget" type="number" min="0.01" max="100" step="0.01" value="1.00" style="min-width:0;width:95px"></label>
+<small>Per esecuzione in blocco. L’ultima chiamata può superare la soglia.</small></div>
 <details id="tasks"><summary id="state">Coda di lavoro</summary><div id="queue"></div></details><div role="alert" id="error"></div><div id="stats"></div>
 <nav><input id="query" type="search" placeholder="Cerca azienda, ruolo o competenza" aria-label="Cerca">
 <select id="priority" aria-label="Priorità"></select><select id="category" aria-label="Categoria"></select>
@@ -62,15 +67,23 @@ let jobs=[], selected=null, view=0
 const views=[['Tutte le offerte',()=>true],['Priorità alta',j=>j.priority==='alta'],
   ['Con PDF',j=>Object.keys(j.docs).length],['Invii registrati',j=>j.sent],['Archiviate',j=>j.archived]]
 let version=-1
-const labels={import:'Importa gli avvisi LinkedIn da Apple Mail senza ricerca web?',match:'Analizza con il provider configurato? Può comportare costi API.',
+const labels={sync:'Importa da Ashby e Apple Mail, cerca le descrizioni online e analizza le offerte attive senza valutazione aggiornata?',
+web:'Avvia la ricerca web per tutte le offerte attive idonee senza descrizione?',
+all:'Analizza tutte le offerte attive con descrizione e senza valutazione aggiornata?',
+approve:'Hai verificato azienda, ruolo, sede e testo sulla fonte? Salva questa descrizione per il matching?',
+import:'Importa gli avvisi LinkedIn da Apple Mail senza ricerca web?',match:'Analizza con il provider configurato? Può comportare costi API.',
 generate:'Prepara CV e lettera? Può comportare costi API. Nessun invio.',
 fresh:'Crea una nuova versione di CV e lettera con nuove chiamate API a pagamento? Lo storico resta disponibile.',
 submitted:'Confermi di avere già inviato questa versione? Registra solo la ricevuta locale.',
 archive:'Archivia questa offerta? Potrai ripristinarla.',restore:'Ripristina questa offerta?'}
 async function enqueue(action,j){
-  if(!confirm((j?j.company+' · '+j.title+'\n':'')+labels[action]))return
+  const bulk=['sync','web','all'].includes(action)
+  const budget=bulk?Number($('#budget').value):undefined
+  if(bulk&&(!$('#budget').checkValidity()||!budget)){alert('Inserisci una soglia tra 0,01 e 100 USD.');return}
+  const costNote=bulk?'\nChiamate API a pagamento. Soglia stimata $'+budget+'. L’ultima chiamata può superarla. I filtri della pagina non si applicano.':''
+  if(!confirm((j?j.company+' · '+j.title+'\n':'')+labels[action]+costNote))return
   try{
-    const res=await fetch('/tasks',{method:'POST',headers:{'Content-Type':'application/json','X-Job-Agent':'dashboard'},body:JSON.stringify({action,id:j?.id||''})})
+    const res=await fetch('/tasks',{method:'POST',headers:{'Content-Type':'application/json','X-Job-Agent':'dashboard'},body:JSON.stringify({action,budget,id:j?.id||''})})
     if(!res.ok)throw Error()
     $('#error').textContent=''
     $('#tasks').open=true
@@ -88,10 +101,18 @@ async function poll(){
     for(const t of rows){
       const job=jobs.find(j=>j.id===t.id)
       add($('#queue'),'div',[t.title,job?job.company+' '+job.title:t.id,t.state,t.message,t.seconds!=null?t.seconds+' s':''].filter(Boolean).join(' · '),t.state==='errore'?'bad':'muted')
+      const p=t.progress
+      if(p){
+        const info=[p.stage+' '+p.done+'/'+p.total,'$'+p.usd.toFixed(4)+' stimati',p.elapsed+' s',...Object.entries(p.counts).map(([k,v])=>k+' '+v)]
+        add($('#queue'),'small',info.join(' · '))
+        const meter=add($('#queue'),'progress');meter.max=p.total||1;meter.value=p.done
+        for(const e of p.errors)add($('#queue'),'div',e,'bad')
+      }
     }
     if(version!==data.version){version=data.version;await load()}
   }catch{$('#state').textContent='Coda non raggiungibile'}
 }
+for(const key of ['web','all','sync'])$('#'+key).onclick=()=>enqueue(key)
 $('#mail').onclick=()=>enqueue('import')
 function deadline(j){
   return !j.deadline?'Scadenza N/D':j.deadline+(j.days===0?' · oggi':j.days>0?' · '+j.days+' gg':' · scaduta')
@@ -139,6 +160,17 @@ function show(j){
     add(detail,'small','Quota dei requisiti tecnici soddisfatti, senza ponderazione.')
   }
   if(j.original!==j.priority&&!['chiusa','scaduta'].includes(j.priority))add(detail,'p','Priorità tecnica mostrata separatamente. La logistica resta da confermare.','warn')
+  if(j.reason)add(detail,'p',j.reason,'warn')
+  if(j.candidate){
+    const box=add(detail,'details')
+    add(box,'summary','Controlla descrizione proposta')
+    if(/^https?:\/\//i.test(j.candidate.url)){
+      const link=add(box,'a','Controlla la fonte ↗')
+      link.href=j.candidate.url;link.target='_blank';link.rel='noopener noreferrer'
+      add(box,'pre',j.candidate.text)
+      add(box,'button','Approva descrizione').onclick=()=>enqueue('approve',j)
+    }
+  }
   if(j.missing.length)panel('Requisiti tecnici mancanti o da verificare',j.missing.join('\n'))
   if(r.summary)add(detail,'p',r.summary)
   else if(!r.technical_count)add(detail,'p','Valutazione aggiornata non disponibile.','muted')
@@ -181,7 +213,7 @@ async function load(){
     }
     draw()
     const cost=await (await fetch('/costs')).json()
-    $('#cost').textContent='OpenAI · $'+cost.usd.toFixed(4)+' stimati su '+cost.calls+' chiamate registrate · ricerca web esclusa'+(cost.unknown?' · '+cost.unknown+' senza stima':'')
+    $('#cost').textContent='OpenAI · $'+cost.usd.toFixed(4)+' stimati su '+cost.calls+' chiamate registrate · incluse ricerche web in blocco'+(cost.unknown?' · '+cost.unknown+' senza stima':'')
   }catch{ $('#count').textContent='Aggiornamento fallito. Controlla il server e il database locale.' }
 }
 $('nav').oninput=draw;$('#refresh').onclick=load

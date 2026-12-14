@@ -12,7 +12,8 @@ from job_agent.persistence.database import connect
 from job_agent.persistence.reviews import profile, category
 from job_agent.services import tracking
 
-TITLES = {'import':'Importa da Apple Mail', 'match':'Analizza', 'generate':'Genera candidatura',
+BATCH = {'web':'Recupera descrizioni','all':'Analizza tutte','sync':'Aggiornamento completo'}
+TITLES = {**BATCH,'approve':'Approva descrizione','import':'Importa da Apple Mail', 'match':'Analizza', 'generate':'Genera candidatura',
           'fresh':'Rigenera', 'submitted':'Registra invio', 'archive':'Archivia', 'restore':'Ripristina'}
 
 
@@ -22,9 +23,10 @@ def archived():
 
 
 def costs():
-    path = ROOT/'data/provider-calls.jsonl'
     total = known = unknown = 0
-    if path.is_file():
+    for path in (ROOT/'data/provider-calls.jsonl', ROOT/'data/dashboard-web.jsonl'):
+        if not path.is_file():
+            continue
         with path.open() as stream:
             for line in stream:
                 try:
@@ -51,6 +53,9 @@ def perform(action, ident):
         row = db.execute('SELECT * FROM jobs WHERE id=?',(ident,)).fetchone()
         if not row:
             raise ValueError('Offerta assente')
+        if action=='approve':
+            from .refresh import approve
+            return approve(db,row)
         if action in ('archive','restore'):
             marker = ROOT/'data/dashboard-archive'/ident
             marker.parent.mkdir(exist_ok=True,mode=0o700)
@@ -92,16 +97,18 @@ class Tasks:
         with self.lock:
             return dict(version=self.version, tasks=[dict(r) for r in self.rows])
 
-    def enqueue(self,action,ident):
+    def enqueue(self,action,ident,budget=None):
         if not isinstance(action,str) or action not in TITLES or not isinstance(ident,str):
             raise ValueError
-        if (ident!='' if action=='import' else not (ident.isascii() and ident.isdigit() and len(ident)<=64)):
+        if action in BATCH and (type(budget) not in (int,float) or not 0.01<=budget<=100):
+            raise ValueError
+        if (ident!='' if action in BATCH or action=='import' else not (ident.isascii() and ident.isdigit() and len(ident)<=64)):
             raise ValueError
         with self.lock:
             busy = [r for r in self.rows if r['state'] in ('in coda','in corso')]
             if len(busy)>=20 or any(r['id']==ident for r in busy):
                 raise ValueError
-            row = dict(id=ident,title=TITLES[action],state='in coda')
+            row = dict(id=ident,budget=budget,title=TITLES[action],state='in coda')
             self.rows = [row,*self.rows[:29]]
             self.pool.submit(self._run,row,action)
 
@@ -110,8 +117,16 @@ class Tasks:
             row.update(state='in corso')
         start = monotonic()
         try:
-            message = perform(action,row['id'])
-            state = 'completata'
+            if action in BATCH:
+                from .refresh import batch
+                def notify(progress):
+                    with self.lock:
+                        row['progress'] = progress
+                message = batch(action,row['budget'],archived(),notify)
+                state = 'completata' if message=='Elaborazione conclusa' else 'da verificare'
+            else:
+                message = perform(action,row['id'])
+                state = 'completata' 
         except (Exception,SystemExit) as exc:
             state = 'errore'
             message = str(exc)[:200] if isinstance(exc,(ValueError,SystemExit)) else type(exc).__name__

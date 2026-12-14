@@ -94,11 +94,14 @@ def listing(root, archive):
     hidden = archived()
     with closing(sqlite3.connect(target.as_uri()+'?mode=ro', uri=True)) as db:
         db.row_factory = sqlite3.Row
+        from .services.refresh import history, diagnosis
+        past = history(db)
         for job in db.execute('SELECT * FROM jobs'):
             ident = str(job['id'])
             title, ad = job['title'] or '', job['description'] or ''
             status = job['fetch_status']
             review = (cached(db,job,cv,prefs) if ad and title and status=='retrieved' else None) or {}
+            reason,candidate = diagnosis(job,past) if not review else ('',None)
             deadline = review.get('deadline_iso') or ''
             priority = review.get('priority') or ('da valutare' if ad else 'in attesa')
             original = priority
@@ -110,7 +113,7 @@ def listing(root, archive):
             elif deadline and deadline < date.today().isoformat():
                 priority = 'scaduta'
             docs, reports, sent = archive.get(ident, ({},{},''))
-            rows.append(dict(id=ident, title=title or 'Ruolo da recuperare',
+            rows.append(dict(id=ident,reason=reason,candidate=candidate, title=title or 'Ruolo da recuperare',
                 company=job['company'] or 'Azienda sconosciuta', ad=ad, status=status,
                 url=job['source_url'] or job['url'], priority=priority, deadline=deadline,
                 **details(review,job), sent=sent, reports=reports, archived=ident in hidden,
@@ -147,7 +150,10 @@ class Handler(BaseHTTPRequestHandler):
             if not 0 < length <= 512:
                 raise ValueError
             request = json.loads(self.rfile.read(length))
-            QUEUE.enqueue(request['action'],request['id'])
+            if 'budget' in request:
+                QUEUE.enqueue(request['action'],request['id'],request['budget'])
+            else:
+                QUEUE.enqueue(request['action'],request['id'])
         except (ValueError,KeyError,TypeError):
             return self.send_error(400)
         self.reply(b'{}','application/json')
