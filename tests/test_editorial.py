@@ -40,7 +40,7 @@ class Editorial(unittest.TestCase):
                     dict(task='API',passage='V1',weight='primary',reason='Python',sources=['L7','L8'])],transferable=[],
                     distance='adjacent',screening='OK',gaps=[],questions=[],cv_angle='Backend',letter_angle='Testing')
             elif prompt==editorial.EDITOR:
-                result=dict(verdict=self.reviews.pop(0),notes=['Check scope'])
+                result=dict(verdict=self.reviews.pop(0),target='letter',notes=['Check scope '*30+'final phrase'])
             elif 'body' in schema['properties']:
                 result=dict(body='I am applying to Example. I automated testing using Playwright.')
             else:
@@ -90,6 +90,7 @@ class Editorial(unittest.TestCase):
     def test_rewrite_and_full_evidence(self):
         self.reviews=['revise','pass']
         md,name=editorial.write(None,self.root,JOB,PROFILE,'',{},V,self.plan(),'simple')
+        self.assertEqual(sum('editorial' in data and 'letter' not in data and 'ad' not in data for _,data in self.asked),1)
         self.assertNotIn('Playwright',md)
         self.assertIn('Playwright',(self.root/(name+'.txt')).read_text())
         self.assertTrue((self.root/'CV.pdf').read_bytes().startswith(b'%PDF'))
@@ -97,7 +98,7 @@ class Editorial(unittest.TestCase):
 
     def test_unresolved(self):
         self.reviews=['unsupported']*2
-        with self.assertRaisesRegex(ValueError,'Revisione non superata'):
+        with self.assertRaisesRegex(editorial.ReviewFailure,'Lettera.*final phrase.*Editorial.json'):
             editorial.write(None,self.root,JOB,PROFILE,'',{},V,self.plan(),'simple')
 
     def test_v7_manual_without_current_review(self):
