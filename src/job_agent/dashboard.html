@@ -134,6 +134,7 @@ function deadline(j){
 }
 function prepare(j){
   j.deadline=j.v7?.deadline||j.deadline
+  if(j.deadline)j.days=Math.round((Date.parse(j.deadline)-Date.parse(new Date().toLocaleDateString('sv-SE')))/86400000)
   const ended=j.status==='closed'?'Chiusa':j.deadline&&j.deadline<new Date().toLocaleDateString('sv-SE')?'Scaduta':''
   j.fit=ended?null:j.v7?.match??null
   j.group=ended||(!j.ad?'Senza descrizione':j.fit==null?'Da analizzare':
