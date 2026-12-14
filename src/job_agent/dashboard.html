@@ -175,9 +175,12 @@ function show(j){
   if(j.v7){
     const v=j.v7
     add(detail,'h3','V7 · '+v.band)
+    if(v.model_band && v.model_band!==v.band)
+      add(detail,'small','Modello · '+v.model_band+' → '+v.band+' · '+'attività principale e altra attività centrale con riscontri distinti')
     add(detail,'p',v.reason)
+    if(v.screening)add(detail,'p','Possibili ostacoli alla selezione · '+v.screening)
     for(const [label,items] of [['Esperienza diretta',v.direct],['Competenze trasferibili',v.transferable]]){
-      if(items.length)panel(label,items.map(x=>x.task+' · '+x.reason+' ('+x.sources.join(', ')+')').join('\n\n'))
+      if(items.length)panel(label,items.map(x=>({primary:'Principale',core:'Centrale',supporting:'Accessoria'}[x.weight]||'')+' · '+x.task+' «'+x.quote+'»'+' · '+x.reason+' ('+x.sources.join(', ')+')').join('\n\n'))
     }
     if(v.gaps.length||v.questions.length)panel('Lacune e domande',[...v.gaps,...v.questions].join('\n'),true)
     panel('Strategia CV e lettera',v.cv_angle+'\n\n'+v.letter_angle)
