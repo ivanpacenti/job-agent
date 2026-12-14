@@ -1,5 +1,10 @@
-"""Read-only local dashboard. Run with python -m job_agent.web_dashboard."""
+"""Local local dashboard. Run with python -m job_agent.web_dashboard."""
 import argparse
+import re
+from .services.dashboard_tasks import Tasks, archived, costs
+from .generation.dossier import publication
+
+QUEUE = Tasks()
 from contextlib import closing
 from datetime import date
 import hashlib
@@ -53,12 +58,40 @@ def bundles(root):
     return result
 
 
+def creation(docs):
+    if docs:
+        meta = next(iter(docs.values())).parent.parent/'job/Job.json'
+        if meta.is_file() and meta.resolve()==meta:
+            try:
+                return json.loads(meta.read_text()).get('created','')[:10]
+            except (ValueError,TypeError,AttributeError):
+                pass
+    return ''
+
+
+def details(review, job):
+    raw = review.get('technical_count') or ''
+    hit = re.fullmatch(r'(\d+)/(\d+)',raw)
+    score = round(100*int(hit[1])/int(hit[2])) if hit and int(hit[2]) else None
+    title, ad = job['title'] or '', job['description'] or ''
+    kind = category(title,ad)
+    if kind not in ('graduate program','student job'):
+        types = [t for t in ('full','part') if re.search(r'\b'+t+r'[ -]?time\b',title+' '+ad,re.I)]
+        kind = ' / '.join(t+'-time' for t in types) or 'non specificato'
+    deadline = review.get('deadline_iso')
+    days = (date.fromisoformat(deadline)-date.today()).days if deadline else None
+    missing = [r.get('label') for r in review.get('requirements',[]) if
+               r.get('type')=='tecnico' and r.get('esito')!='soddisfatto']
+    return dict(score=score,category=kind,days=days,missing=missing,published=publication(dict(job))[0])
+
+
 def listing(root, archive):
     target = root / 'data/jobs.db'
     if not target.is_file():
         return []
     rows = []
     cv, prefs = profile()
+    hidden = archived()
     with closing(sqlite3.connect(target.as_uri()+'?mode=ro', uri=True)) as db:
         db.row_factory = sqlite3.Row
         for job in db.execute('SELECT * FROM jobs'):
@@ -68,6 +101,10 @@ def listing(root, archive):
             review = (cached(db,job,cv,prefs) if ad and title and status=='retrieved' else None) or {}
             deadline = review.get('deadline_iso') or ''
             priority = review.get('priority') or ('da valutare' if ad else 'in attesa')
+            original = priority
+            if (priority=='da verificare' and review.get('eligibility')=='compatibile'
+                    and review.get('logistics')=='da confermare' and 'full-time' in ad.lower()):
+                priority = review.get('technical_priority') or priority
             if status == 'closed':
                 priority = 'chiusa'
             elif deadline and deadline < date.today().isoformat():
@@ -76,7 +113,8 @@ def listing(root, archive):
             rows.append(dict(id=ident, title=title or 'Ruolo da recuperare',
                 company=job['company'] or 'Azienda sconosciuta', ad=ad, status=status,
                 url=job['source_url'] or job['url'], priority=priority, deadline=deadline,
-                category=category(title,ad) if title else '', sent=sent, reports=reports,
+                **details(review,job), sent=sent, reports=reports, archived=ident in hidden,
+                original=original, created=creation(docs),
                 docs={k:v.name for k,v in docs.items()},
                 review={k:review.get(k) for k in ('summary','flags','technical_count','eligibility','logistics','requirements')}))
     return sorted(rows,key=lambda r:(ORDER.index(r['priority']) if r['priority'] in ORDER else len(ORDER),
@@ -84,7 +122,7 @@ def listing(root, archive):
 
 
 class Handler(BaseHTTPRequestHandler):
-    def reply(self, body, mime, filename=None):
+    def reply(self, body, mime, filename=None, inline=False):
         self.send_response(200)
         self.send_header('Content-Type',mime)
         self.send_header('Content-Length',str(len(body)))
@@ -93,9 +131,26 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('X-Content-Type-Options','nosniff')
         self.send_header('Content-Security-Policy',"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'")
         if filename:
-            self.send_header('Content-Disposition',"attachment; filename*=UTF-8''"+quote(filename))
+            self.send_header('Content-Disposition',("inline" if inline else "attachment")+"; filename*=UTF-8''"+quote(filename))
         self.end_headers()
         self.wfile.write(body)
+
+    def do_POST(self):
+        host = f'127.0.0.1:{self.server.server_port}'
+        if (self.path!='/tasks' or self.headers.get('Host')!=host
+                or self.headers.get('Origin')!='http://'+host
+                or self.headers.get('Content-Type')!='application/json'
+                or self.headers.get('X-Job-Agent')!='dashboard'):
+            return self.send_error(403)
+        try:
+            length = int(self.headers.get('Content-Length','0'))
+            if not 0 < length <= 512:
+                raise ValueError
+            request = json.loads(self.rfile.read(length))
+            QUEUE.enqueue(request['action'],request['id'])
+        except (ValueError,KeyError,TypeError):
+            return self.send_error(400)
+        self.reply(b'{}','application/json')
 
     def do_GET(self):
         if self.headers.get('Host') != f'127.0.0.1:{self.server.server_port}' or self.headers.get('Sec-Fetch-Site') == 'cross-site':
@@ -103,17 +158,21 @@ class Handler(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         if path == '/':
             return self.reply(PAGE.read_bytes(),'text/html; charset=utf-8')
+        if path == '/tasks':
+            return self.reply(json.dumps(QUEUE.snapshot()).encode(),'application/json')
+        if path == '/costs':
+            return self.reply(json.dumps(costs()).encode(),'application/json')
         archive = bundles(ROOT / 'applications')
         if path == '/jobs':
             try:
                 return self.reply(json.dumps(listing(ROOT,archive)).encode(),'application/json')
             except (sqlite3.Error,ValueError):
                 return self.send_error(503)
-        if path.startswith('/pdf/'):
+        if path.startswith(('/pdf/','/preview/')):
             for docs, _, _ in archive.values():
-                file = docs.get(path[5:])
+                file = docs.get(path.split('/',2)[2])
                 if file:
-                    return self.reply(file.read_bytes(),'application/pdf',file.name)
+                    return self.reply(file.read_bytes(),'application/pdf',file.name,path.startswith('/preview/'))
         self.send_error(404)
 
 
