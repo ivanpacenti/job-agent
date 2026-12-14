@@ -36,7 +36,7 @@ class Editorial(unittest.TestCase):
         def ask(client,prompt,schema,data):
             self.asked.append((prompt,data))
             if prompt==editorial.STRATEGY:
-                result=dict(band='Stretch opportunity',reason='Python',direct=[
+                result=dict(percent='64',deadline='',band='Stretch opportunity',reason='Python',direct=[
                     dict(task='API',quote='Python APIs',weight='primary',reason='Python',sources=['L7','L8'])],transferable=[],
                     distance='adjacent',screening='OK',gaps=[],questions=[],cv_angle='Backend',letter_angle='Testing')
             elif prompt==editorial.EDITOR:
@@ -57,7 +57,7 @@ class Editorial(unittest.TestCase):
         return editorial.plan(None,JOB,PROFILE,'',editorial.preferences())
 
     def test_strategy_cache_and_style(self):
-        self.plan()
+        self.assertEqual(self.plan()['match'],64)
         self.plan()
         self.assertEqual(len(self.asked),1)
         self.assertEqual(self.asked[0][1]['vacancy'],JOB['description'])
@@ -77,7 +77,7 @@ class Editorial(unittest.TestCase):
 
     def test_unresolved(self):
         self.reviews=['unsupported']*2
-        with self.assertRaisesRegex(ValueError,'Revisione V7'):
+        with self.assertRaisesRegex(ValueError,'Revisione non superata'):
             editorial.write(None,self.root,JOB,PROFILE,'',{},V,self.plan(),'simple')
 
     def test_v7_manual_without_current_review(self):
