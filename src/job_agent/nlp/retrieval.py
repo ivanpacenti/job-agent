@@ -128,8 +128,9 @@ def check(kind,path,profile,claims,company='',ad='',extra=()):
     for m in matches:
         if m['nli']:
             verdict=m['nli']
-            lines.extend([f"- {a['label']} ({a['confidence']:.1%}) | {a['claim']}" for a in verdict['atoms']])
-            lines.extend([f"### NLI {verdict['label']} ({verdict['confidence']:.1%})",m['text'],
+            lines.extend([f"- Riscontro letterale | {a['claim']}" if a.get('method')=='literal' else f"- {a['label']} ({a['confidence']:.1%}) | {a['claim']}" for a in verdict['atoms']])
+            heading="### Riscontro letterale" if all(a.get('method')=='literal' for a in verdict['atoms']) else f"### NLI {verdict['label']} ({verdict['confidence']:.1%})"
+            lines.extend([heading,m['text'],
                           *[f"- L{r['line']} | {r['text']}" for r in m['sources']]])
         if m['issues']:
             lines.extend(['### '+' · '.join(m['issues']),m['text'],*['- L'+str(r['line'])+' | '+r['text'] for r in m['sources']]])
