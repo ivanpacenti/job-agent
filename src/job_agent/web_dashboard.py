@@ -1,4 +1,4 @@
-"""Local local dashboard. Run with python -m job_agent.web_dashboard."""
+"""Local dashboard. Run with python -m job_agent.web_dashboard."""
 import argparse
 import re
 from .services.dashboard_tasks import Tasks, archived, costs
@@ -19,7 +19,7 @@ from .config import ROOT
 from .persistence.reviews import cached, category, profile
 
 PAGE = Path(__file__).with_name('dashboard.html')
-ORDER = ['alta', 'media', 'da verificare', 'bassa', 'da valutare', 'in attesa', 'scaduta', 'chiusa']
+ORDER = ['alta', 'media', 'da verificare', 'bassa', 'da valutare', 'da approvare', 'non trovata', 'in attesa', 'scaduta', 'chiusa']
 
 
 def bundles(root):
@@ -96,6 +96,9 @@ def listing(root, archive):
         db.row_factory = sqlite3.Row
         from .services.refresh import history, diagnosis
         past = history(db)
+        from .ingestion.boards import EXCLUDE
+        similar = dict(db.execute('SELECT id,original FROM similar_jobs')) if db.execute(
+            "SELECT 1 FROM sqlite_master WHERE name='similar_jobs'").fetchone() else {}
         for job in db.execute('SELECT * FROM jobs'):
             ident = str(job['id'])
             title, ad = job['title'] or '', job['description'] or ''
@@ -104,6 +107,14 @@ def listing(root, archive):
             reason,candidate = diagnosis(job,past) if not review else ('',None)
             deadline = review.get('deadline_iso') or ''
             priority = review.get('priority') or ('da valutare' if ad else 'in attesa')
+            if not ad and candidate:
+                priority = 'da approvare'
+            elif not ad and past.get(ident,(0,{}))[1].get('status')=='missing':
+                priority = 'non trovata'
+            if ident in similar:
+                reason = 'Possibile duplicato di '+similar[ident]+'. Escluso dal matching in blocco.'
+            elif EXCLUDE.search(title):
+                reason = 'Fuori dai ruoli target. Escluso dalle operazioni in blocco.'
             original = priority
             if (priority=='da verificare' and review.get('eligibility')=='compatibile'
                     and review.get('logistics')=='da confermare' and 'full-time' in ad.lower()):
