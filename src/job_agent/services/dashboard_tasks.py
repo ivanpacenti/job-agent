@@ -134,7 +134,8 @@ class Tasks:
                 state = 'completata' 
         except (Exception,SystemExit) as exc:
             state = 'errore'
-            message = str(exc)[:200] if isinstance(exc,(ValueError,SystemExit)) else type(exc).__name__
+            from job_agent.editorial import ReviewFailure
+            message = str(exc) if isinstance(exc, ReviewFailure) else str(exc)[:200] if isinstance(exc,(ValueError,SystemExit)) else type(exc).__name__
         with self.lock:
             row.update(state=state,message=message,seconds=round(monotonic()-start,1))
             self.version += 1
