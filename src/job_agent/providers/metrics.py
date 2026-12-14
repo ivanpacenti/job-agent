@@ -1,9 +1,13 @@
 """Append call metadata only, including retries. No prompts, keys or completions."""
+from contextvars import ContextVar
 import json
 from datetime import datetime, timezone
 from time import perf_counter
 import warnings
 from job_agent.config import ROOT
+
+
+batch_client = ContextVar('batch_client',default=None)
 
 
 def usage(provider,model,body):
@@ -28,7 +32,7 @@ class Meter:
         self.start=perf_counter()
 
     def post(self,*args,**kwargs):
-        response=self.client.post(*args,**kwargs)
+        response=(batch_client.get() or self.client).post(*args,**kwargs)
         self.row['http_status']=response.status_code
         try:
             self.row.update(usage(self.row['provider'],self.row['model'],response.json()))
