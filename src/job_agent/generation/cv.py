@@ -125,13 +125,38 @@ def check(plan,ev,work,*,omit_profile=False,drop_skills=False):
     return ('' if omit_profile else audit[0]['text']),skills,chosen,audit
 
 
+def complete_recent(plan, evidence, required, query):
+    """Restore missing work entries from their own profile bullets before validation."""
+    validate(plan, SCHEMA)
+    used = {ref for bullet in plan['bullets'] for ref in bullet['sources']}
+    bullets = list(plan['bullets'])
+    for refs in required.values():
+        if used.intersection(refs):
+            continue
+        candidates = {ref:evidence[ref] for ref in refs
+                      if evidence[ref].get('context') not in ('aspiration','theory')
+                      and 0 < len(evidence[ref]['text'].strip()) <= 300
+                      and not re.search(r'@|https?://|^#', evidence[ref]['text'])}
+        ranked = grounding.rank(query,candidates,limit=1) if candidates else []
+        if ranked:
+            ref = ranked[0]
+            bullets.append(dict(text=evidence[ref]['text'],sources=[ref]))
+    return dict(plan,bullets=bullets)
+
+
 def generate(cv,job,v,contact,folder,*,fresh=False,editorial=None):
     lines,groups,ev,work=parse(cv)
     payload=dict(title=job['title'],company=job['company'],job=job['description'],evidence=ev,
                  hints=[r['label'] for r in v['requirements'] if r['esito']=='soddisfatto'])
     query=job['title']+' '+ ' '.join(r.get('job_quote','') for r in v['requirements'] if r.get('type')=='tecnico')
     payload['ranked_ids']=grounding.rank(query+' '+job['description'][:1200],ev)
-    instruction= PROMPT
+    required = {owner:[k for k,x in ev.items() if x['entry']==owner and x['bullet']]
+                for owner in work[:2]}
+    payload['required_employers'] = {owner:refs for owner,refs in required.items() if refs}
+    instruction= PROMPT + """
+Include at least one separate work bullet for EACH required_employers entry.
+Use only listed evidence IDs for that employer. Keep the current role even when
+an older role is more relevant. Never combine employers in a bullet."""
     request=ask
     if editorial is not None:
         request=gateway('editorial')[2]
@@ -153,6 +178,7 @@ the most relevant bullet first per employer. Style and previous drafts are not e
             with httpx.Client(timeout=150,trust_env=False) as client:
                 plan=request(client,instruction,SCHEMA,payload)
         try:
+            plan=complete_recent(plan,ev,required,query+' '+job['description'][:1200])
             summary,skills,selected,audit=check(plan,ev,work)
             break
         except ValueError as exc:
