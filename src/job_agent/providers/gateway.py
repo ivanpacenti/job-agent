@@ -5,5 +5,12 @@ def gateway(stage):
     name,model=provider(stage)
     backend={"openai":openai,"ollama":ollama}[name]
     def ask(client,prompt,schema,data):
-        return backend.complete(client,prompt,schema,data,model)
+        from .metrics import Meter
+        meter=Meter(client,stage,name,model)
+        try:
+            result=backend.complete(meter,prompt,schema,data,model)
+            meter.row['ok']=True
+            return result
+        finally:
+            meter.save()
     return name,model,ask
