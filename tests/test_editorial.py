@@ -37,7 +37,7 @@ class Editorial(unittest.TestCase):
             self.asked.append((prompt,data))
             if prompt==editorial.STRATEGY:
                 result=dict(percent='64',deadline='',band='Stretch opportunity',reason='Python',direct=[
-                    dict(task='API',quote='Python APIs',weight='primary',reason='Python',sources=['L7','L8'])],transferable=[],
+                    dict(task='API',passage='V1',weight='primary',reason='Python',sources=['L7','L8'])],transferable=[],
                     distance='adjacent',screening='OK',gaps=[],questions=[],cv_angle='Backend',letter_angle='Testing')
             elif prompt==editorial.EDITOR:
                 result=dict(verdict=self.reviews.pop(0),notes=['Check scope'])
@@ -56,11 +56,31 @@ class Editorial(unittest.TestCase):
     def plan(self):
         return editorial.plan(None,JOB,PROFILE,'',editorial.preferences())
 
+    def test_original_passage(self):
+        ad = 'Udvikl API’er til sundhedsvæsenet. ' * 35
+        result = editorial.plan(None,dict(JOB,description=ad),PROFILE,'','')
+        self.assertIn(result['direct'][0]['quote'],ad)
+        self.assertGreater(len(self.asked[0][1]['vacancy']),1)
+        self.assertIn('select the most relevant vacancy passage ID',editorial.STRATEGY)
+
+    def test_previous_cache(self):
+        path = editorial.location(JOB,PROFILE,'',editorial.preferences(),editorial.PREVIOUS_STRATEGY)
+        path.parent.mkdir(parents=True,exist_ok=True)
+        path.write_text(json.dumps(dict(match=75)))
+        self.assertEqual(self.plan()['match'],75)
+        self.assertFalse(self.asked)
+
+    def test_flat_ad(self):
+        ad = 'Python. ' * 10000
+        parts = editorial.passages(ad)
+        self.assertEqual(' '.join(parts.values()),ad.strip())
+        self.assertLess(len(parts),250)
+
     def test_strategy_cache_and_style(self):
         self.assertEqual(self.plan()['match'],64)
         self.plan()
         self.assertEqual(len(self.asked),1)
-        self.assertEqual(self.asked[0][1]['vacancy'],JOB['description'])
+        self.assertEqual(self.asked[0][1]['vacancy']['V1'],JOB['description'])
         editorial.feedback('Use short paragraphs.')
         self.plan()
         self.assertEqual(len(self.asked),2)
