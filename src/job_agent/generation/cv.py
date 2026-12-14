@@ -1,6 +1,6 @@
 """Evidence-based generation and one-page fitting."""
 from job_agent.nlp import grounding
-from . import selection
+from . import selection, composition
 from job_agent.nlp.retrieval import TECH, skills as technologies
 import hashlib
 import json
@@ -163,6 +163,9 @@ def repair_bullets(plan, ev, guide):
 
 
 def fallback_summary(plan,ev,work,guide):
+    summary=composition.summary(ev,work,guide)
+    if summary:
+        return dict(plan,profile=summary)
     for ref in dict.fromkeys([guide['lead'], *guide['suggested'], *ev]):
         if not ref:
             continue
@@ -202,7 +205,7 @@ shown in the selected experience. Use selection.lead as a source for an early ex
 supported core terms there, not only in the skills section. Consider selection.project
 when it demonstrates another relevant capability. Give more room to relevant
 employers even when less recent. Avoid repeating a project description. Prefer
-6-8 bullets in total, concise enough to keep one page. No invented outcomes."""
+8-10 bullets where supported, concise enough to keep one page. No invented outcomes."""
     request=ask
     if editorial is not None:
         request=gateway('editorial')[2]
@@ -227,6 +230,11 @@ the most relevant bullet first per employer. Style and previous drafts are not e
             validate(plan,SCHEMA)
             plan=repair_bullets(plan,ev,guide)
             plan=selection.enrich(plan,ev,guide)
+            plan=composition.supplement(plan,ev,work,guide)
+            if len(plan['profile']['text'].split())<24:
+                alternative=composition.summary(ev,work,guide)
+                if alternative and len(alternative['text'].split())>len(plan['profile']['text'].split()):
+                    plan=dict(plan,profile=alternative)
             plan=complete_recent(plan,ev,required,query+' '+job['description'][:1200])
             summary,skills,selected,audit=check(plan,ev,work)
             break
@@ -252,7 +260,12 @@ the most relevant bullet first per employer. Style and previous drafts are not e
                 dates='Expected '+meta.split('Expected completion:')[-1].split('|')[0].strip()
             elif 'Awarded ' in meta:
                 dates=meta.split('Awarded ')[-1].strip()
-        return g['title']+(' | '+dates if dates else '')
+        label=g['title']
+        if g['kind']=='education' and len(label)+len(dates)>91:
+            dates=re.sub(r'\b(Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]+\b',r'\1',dates)
+            label=re.sub(r'\s+\([A-Z]{2,8}\)(?= \|)', '',label)
+        return label+(' | '+dates if dates else '')
+    best=None
     for selected in selection.layouts(audit,ev,work,guide):
         projects=[k for k in selected if groups[k]['kind']=='project']
         out=['# '+lines[0].strip().title(),' | '.join(str(x) for x in
@@ -266,7 +279,7 @@ the most relevant bullet first per employer. Style and previous drafts are not e
             for k in projects:
                 out.append('### '+title(k))
                 out.extend('- '+s for s in selected[k])
-        out+=['## Technical Skills',', '.join(skills[:12]),'## Education']
+        out+=['## Technical Skills',*composition.skill_lines(skills,selected),'## Education']
         out.extend(title(k) for k,g in groups.items() if g['kind']=='education')
         languages=[e['text'] for e in ev.values() if e['kind']=='languages']
         if languages:
@@ -279,14 +292,25 @@ the most relevant bullet first per employer. Style and previous drafts are not e
                     out.append('- '+selected[k][0])
         md='\n\n'.join(out)+'\n'
         try:
-            pdf=pdf_bytes(md)
-            break
+            metrics={}
+            pdf=pdf_bytes(md,metrics=metrics)
         except OverflowError:
             continue
-    else:
+        # Choose a readable one-page rendering over packing in every optional line.
+        count=sum(map(len,selected.values()))
+        score=(metrics['font_pt']>=10, metrics['utilization']>=.85,
+               count - max(0,metrics['utilization']-.95)*38 + (metrics['font_pt']-10)*.6)
+        if best is None or score>best[0]:
+            best=(score,md,pdf,metrics,selected)
+        if metrics['font_pt']>=11 or (metrics['font_pt']>=10 and metrics['utilization']<=.95):
+            break
+    if best is None:
         raise ValueError('CV troppo lungo anche dopo la riduzione dei contenuti')
     folder.mkdir(parents=True,mode=0o700,exist_ok=True)
+    _,md,pdf,metrics,selected=best
     report=selection.extraction_report(pdf,md,guide)
+    report.update(metrics,words=len(md.split()),summary_words=len(summary.split()),
+                  bullets_by_entry={k:len(items) for k,items in selected.items()})
     report.update(profile_hash=hashlib.sha256(cv.strip().encode()).hexdigest(),family=guide['family'],lead=guide['lead'],project=guide['project'],core=guide['core'])
     (folder/'CV_coverage.json').write_text(json.dumps(report,indent=2))
     (folder/'Evidence.json').write_text(json.dumps([a for a in audit if a['text'] in md],ensure_ascii=False,indent=2))
