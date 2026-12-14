@@ -12,8 +12,8 @@ from job_agent.persistence.database import connect
 from job_agent.persistence.reviews import profile, category
 from job_agent.services import tracking
 
-BATCH = {'recover':'Recupero locale','boards':'Importa portali','top':'Prepara fino a 5 bozze','web':'Recupera descrizioni','all':'Analizza tutte','sync':'Aggiornamento completo'}
-TITLES = {**BATCH,'approve':'Approva descrizione','import':'Importa da Apple Mail', 'match':'Analizza', 'generate':'Genera candidatura',
+BATCH = {'all7':'Analizza tutte V7','top7':'Bozze V7','recover':'Recupero locale','boards':'Importa portali','top':'Prepara fino a 5 bozze','web':'Recupera descrizioni','all':'Analizza tutte','sync':'Aggiornamento completo'}
+TITLES = {'assess7':'Valuta V7','draft7':'Bozza V7',**BATCH,'approve':'Approva descrizione','import':'Importa da Apple Mail', 'match':'Analizza', 'generate':'Genera candidatura',
           'fresh':'Rigenera', 'submitted':'Registra invio', 'archive':'Archivia', 'restore':'Ripristina'}
 
 
@@ -73,6 +73,9 @@ def perform(action, ident):
         cv,prefs = profile()
         if not cv:
             raise ValueError('Profilo assente')
+        if action=='assess7':
+            from job_agent.editorial import run
+            return run(db,row,cv,prefs,{},assess_only=True)
         if action == 'match':
             from job_agent.matching.analyzer import review
             with httpx.Client(timeout=120,trust_env=False) as client:
@@ -82,6 +85,9 @@ def perform(action, ident):
         contact = json.loads((ROOT/'profile/profile.json').read_text())
         if not all(contact.get(k) for k in ('phone','email')):
             raise ValueError('Completa i contatti in profile/profile.json')
+        if action=='draft7':
+            from job_agent.editorial import run
+            return run(db,row,cv,prefs,contact)
         prepare(db,ident,cv,prefs,contact,output,letter=True,refresh=True,fresh=action=='fresh')
         return 'Nuova versione salvata'
 

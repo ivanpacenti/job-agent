@@ -87,23 +87,32 @@ def worker():
         folder=ROOT/job['id']
         folder.mkdir()
         start=len(calls(log))
-        result=dict(model=model,id=job['id'],success=False)
+        result=dict(model=spec.get('variant',model),id=job['id'],success=False)
         clock=perf_counter()
         stage='match'
         try:
             v=dict(requirements=[],checklist=[])
-            if db is not None:
+            if db is not None and spec.get('variant')!='V7':
                 with httpx.Client(timeout=600,trust_env=False) as client:
                     v,_=review(db,client,job,category(job['title'],job['description']),spec['cv'],spec['prefs'])
                 result['priority']=v['priority']
                 result['eligibility']=v['eligibility']
             stage='cv'
-            md,pdf=cv.generate(spec['cv'],job,v,spec['contact'],folder)
-            (folder/'CV.md').write_text(md)
-            (folder/'CV.pdf').write_bytes(pdf)
+            if spec.get('variant')=='V7':
+                from . import editorial
+                stage='strategy'
+                with httpx.Client(timeout=180,trust_env=False) as client:
+                    strategy=editorial.plan(client,job,spec['cv'],spec['prefs'],spec['style'])
+                    result['band']=strategy['band']
+                    stage='editorial'
+                    md,name=editorial.write(client,folder,job,spec['cv'],spec['prefs'],spec['contact'],v,strategy,spec['style'])
+            else:
+                md,pdf=cv.generate(spec['cv'],job,v,spec['contact'],folder)
+                (folder/'CV.md').write_text(md)
+                (folder/'CV.pdf').write_bytes(pdf)
+                stage='letter'
+                name=letter.write_letter(v['checklist'],job,md,spec['cv'],folder)
             result['profile']='## Profile' in md
-            stage='letter'
-            name=letter.write_letter(v['checklist'],job,md,spec['cv'],folder)
             result['generation_s']=round(perf_counter()-clock,3)
             stage='verify'
             before=perf_counter()

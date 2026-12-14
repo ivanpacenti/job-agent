@@ -44,17 +44,17 @@ article,aside{min-height:320px;max-height:calc(100vh - 415px)}
 @media(max-width:780px){article{max-height:none}aside{min-height:0;max-height:32vh}}
 </style>
 <header><span class="logo">J</span><strong>Job Agent</strong><small>● Server locale</small><button id="refresh">Aggiorna</button></header>
-<main><div id="bar"><h1>Opportunità</h1><small id="cost"></small><button id="mail">Importa da Apple Mail</button></div>
+<main><div id="bar"><h1>Opportunità</h1><small id="cost"></small><button id="feedback">Preferenze V7</button><button id="mail">Importa da Apple Mail</button></div>
 <div class="actions">
 <button class="primary" id="sync">Aggiornamento completo</button>
-<button id="recover">Recupera dal backup</button><button id="boards">Importa portali</button><button id="top">Prepara fino a 5 bozze</button>
+<button id="all7">Analizza tutte V7</button><button id="top7">Fino a 5 bozze V7</button><button id="recover">Recupera dal backup</button><button id="boards">Importa portali</button><button id="top">Prepara fino a 5 bozze</button>
 <button id="web">Recupera descrizioni</button><button id="all">Analizza tutte</button>
 <label>Soglia USD <input id="budget" type="number" min="0.01" max="100" step="0.01" value="1.00" style="min-width:0;width:95px"></label>
 <small>Per esecuzione in blocco. L’ultima chiamata può superare la soglia.</small></div>
 <details id="tasks"><summary id="state">Coda di lavoro</summary><div id="queue"></div></details><div role="alert" id="error"></div><div id="stats"></div>
 <nav><input id="query" type="search" placeholder="Cerca azienda, ruolo o competenza" aria-label="Cerca">
 <select id="priority" aria-label="Priorità"></select><select id="category" aria-label="Categoria"></select>
-<select id="sort" aria-label="Ordina"><option>Per priorità</option><option>Per scadenza</option><option>Per azienda</option><option>Copertura tecnica</option></select>
+<select id="sort" aria-label="Ordina"><option>Per priorità</option><option>Per scadenza</option><option>Per azienda</option><option>Copertura tecnica</option><option>Compatibilità V7</option></select>
 <button id="reset">Azzera filtri</button></nav>
 <div class="muted" id="count" role="status">Caricamento…</div>
 <section><aside aria-label="Offerte"></aside><article aria-label="Dettagli"></article></section></main>
@@ -65,11 +65,15 @@ const add=(parent,tag,text='',cls='')=>{
   el.textContent=text; el.className=cls; parent.append(el); return el
 }
 let jobs=[], selected=null, view=0
-const views=[['Tutte le offerte',()=>true],['Priorità alta',j=>j.priority==='alta'],
+const views=[['Tutte le offerte',()=>true],['Priorità alta V6',j=>j.priority==='alta'],
   ['Con PDF',j=>Object.keys(j.docs).length],['Invii registrati',j=>j.sent],['Archiviate',j=>j.archived],
   ['Da approvare',j=>j.priority==='da approvare'],['Non trovate',j=>j.priority==='non trovata']]
 let version=-1
 const labels={
+all7:'Leggi le offerte complete e prepara le strategie V7 mancanti?',
+top7:'Prepara e revisiona fino a cinque nuove bozze Strong, Good o Stretch già valutate da V7? Nessun invio.',
+assess7:'Valuta il ruolo sul profilo completo con V7? Possibili costi API.',
+draft7:'Genera e revisiona una nuova bozza V7 con più chiamate a pagamento? Sarà la versione attiva. Le precedenti restano nello storico. Nessun invio.',
 recover:'Recupera testi verificati dai backup recenti e accetta le corrispondenze ufficiali univoche? Nessuna chiamata API a pagamento.',
 boards:'Importa le offerte dai portali pubblici senza ricerca a pagamento?',
 top:'Prepara fino a 5 nuovi CV con lettera per le migliori offerte compatibili già analizzate? Nessun invio.',
@@ -83,7 +87,7 @@ fresh:'Crea una nuova versione di CV e lettera con nuove chiamate API a pagament
 submitted:'Confermi di avere già inviato questa versione? Registra solo la ricevuta locale.',
 archive:'Archivia questa offerta? Potrai ripristinarla.',restore:'Ripristina questa offerta?'}
 async function enqueue(action,j){
-  const bulk=['sync','web','all','top'].includes(action)
+  const bulk=['sync','web','all','top','all7','top7'].includes(action)
   const budget=bulk?Number($('#budget').value):undefined
   if(bulk&&(!$('#budget').checkValidity()||!budget)){alert('Inserisci una soglia tra 0,01 e 100 USD.');return}
   const costNote=bulk?'\nChiamate API a pagamento. Soglia stimata $'+budget+'. L’ultima chiamata può superarla. I filtri della pagina non si applicano.':''
@@ -118,12 +122,22 @@ async function poll(){
     if(version!==data.version){version=data.version;await load()}
   }catch{$('#state').textContent='Coda non raggiungibile'}
 }
-for(const key of ['web','all','sync','boards','recover','top'])$('#'+key).onclick=()=>enqueue(key)
+for(const key of ['web','all','sync','boards','recover','top','all7','top7'])$('#'+key).onclick=()=>enqueue(key)
+$('#feedback').onclick=async()=>{
+  const note=prompt('Indicazione di stile per tutte le prossime candidature V7 (max 1200 caratteri). Verrà condivisa con il modello. Non includere dati sensibili.')
+  if(!note?.trim())return
+  try{
+    const response=await fetch('/feedback',{method:'POST',headers:{'Content-Type':'application/json','X-Job-Agent':'dashboard'},body:JSON.stringify({note})})
+    if(!response.ok)throw Error()
+    await load()
+    alert('Preferenza salvata. Le strategie V7 saranno ricalcolate su richiesta.')
+  }catch{alert('Preferenza non salvata. Verifica lunghezza e server.')}
+}
 $('#mail').onclick=()=>enqueue('import')
 function deadline(j){
   return !j.deadline?'Scadenza N/D':j.deadline+(j.days===0?' · oggi':j.days>0?' · '+j.days+' gg':' · scaduta')
 }
-function badge(parent,j){add(parent,'span',j.priority,'tag '+j.priority)}
+function badge(parent,j){add(parent,'span',j.v7?.band||j.priority,'tag '+j.priority)}
 function panel(title,content,open=false){
   const box=add(detail,'details'); box.open=open; add(box,'summary',title)
   add(box,'pre',content)
@@ -141,7 +155,9 @@ function show(j){
   function command(action,label,cls=''){add(commands,'button',label,cls).onclick=()=>enqueue(action,j)}
   const pdf=Object.keys(j.docs).length>0
   if(!j.archived && j.status==='retrieved' && j.ad && j.priority!=='scaduta'){
-    command('match','Analizza')
+    command('assess7','Valuta V7')
+    if(!j.sent)command('draft7','Prepara bozza V7','primary')
+    command('match','Analizza V6')
     if(!j.sent)command(pdf?'fresh':'generate',pdf?'Rigenera':'Genera candidatura','primary')
   }
   if(pdf&&!j.sent)command('submitted','Segna come inviata')
@@ -155,6 +171,17 @@ function show(j){
   }
   if(/^https?:\/\//i.test(j.url)){
     const a=add(actions,'a','Apri annuncio ↗');a.href=j.url;a.target='_blank';a.rel='noopener noreferrer'
+  }
+  if(j.v7){
+    const v=j.v7
+    add(detail,'h3','V7 · '+v.band)
+    add(detail,'p',v.reason)
+    for(const [label,items] of [['Esperienza diretta',v.direct],['Competenze trasferibili',v.transferable]]){
+      if(items.length)panel(label,items.map(x=>x.task+' · '+x.reason+' ('+x.sources.join(', ')+')').join('\n\n'))
+    }
+    if(v.gaps.length||v.questions.length)panel('Lacune e domande',[...v.gaps,...v.questions].join('\n'),true)
+    panel('Strategia CV e lettera',v.cv_angle+'\n\n'+v.letter_angle)
+    add(detail,'h3','Verifica dei requisiti V6')
   }
   const metrics=add(detail,'div');metrics.id='metrics'
   for(const [label,value] of [['Scadenza',deadline(j)],['Pubblicata',j.published],['CV creato',j.created],['Requisiti tecnici',r.technical_count],['Idoneità',r.eligibility],['Logistica',r.logistics]]){
@@ -199,6 +226,10 @@ function draw(){
   if($('#sort').selectedIndex===1)rows.sort((a,b)=>(a.deadline||'9999').localeCompare(b.deadline||'9999'))
   if($('#sort').selectedIndex===2)rows.sort((a,b)=>a.company.localeCompare(b.company))
   if($('#sort').selectedIndex===3)rows.sort((a,b)=>(b.score??-1)-(a.score??-1))
+  if($('#sort').selectedIndex===4){
+    const rank=j=>['Strong match','Good match','Stretch opportunity','Weak match','Not recommended'].indexOf(j.v7?.band)
+    rows.sort((a,b)=>(rank(a)<0?5:rank(a))-(rank(b)<0?5:rank(b)))
+  }
   $('#count').textContent=rows.length+' offerte su '+pool.length
   list.replaceChildren();show(rows.find(j=>j.id===selected)||rows[0])
   for(const j of rows){
@@ -212,7 +243,7 @@ async function load(){
   try{
     const res=await fetch('/jobs');if(!res.ok)throw Error()
     jobs=await res.json()
-    for(const [key,title] of [['priority','Tutte le priorità'],['category','Tutte le categorie']]){
+    for(const [key,title] of [['priority','Priorità V6'],['category','Tutte le categorie']]){
       const el=$('#'+key), old=el.value;el.replaceChildren(new Option(title,''))
       for(const value of new Set(jobs.map(j=>j[key]).filter(Boolean)))el.add(new Option(value,value))
       el.value=old;if(!el.value)el.selectedIndex=0

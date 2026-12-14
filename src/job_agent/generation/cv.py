@@ -125,12 +125,23 @@ def check(plan,ev,work,*,omit_profile=False,drop_skills=False):
     return ('' if omit_profile else audit[0]['text']),skills,chosen,audit
 
 
-def generate(cv,job,v,contact,folder,*,fresh=False):
+def generate(cv,job,v,contact,folder,*,fresh=False,editorial=None):
     lines,groups,ev,work=parse(cv)
     payload=dict(title=job['title'],company=job['company'],job=job['description'],evidence=ev,
                  hints=[r['label'] for r in v['requirements'] if r['esito']=='soddisfatto'])
     query=job['title']+' '+ ' '.join(r.get('job_quote','') for r in v['requirements'] if r.get('type')=='tecnico')
     payload['ranked_ids']=grounding.rank(query+' '+job['description'][:1200],ev)
+    instruction= PROMPT
+    request=ask
+    if editorial is not None:
+        request=gateway('editorial')[2]
+        payload['editorial']=editorial
+        instruction+="""
+Use the supplied strategy for emphasis only. Do not copy the job's wish list into
+the profile. Pick a distinctive technical example and explain the task, method
+and result where documented. Prefer natural sentences to keyword lists.
+For this version the profile and bullet word counts are guidelines. Prioritize
+the most relevant bullet first per employer. Style and previous drafts are not evidence."""
     key=hashlib.sha256(json.dumps([MODEL,PROVIDER,PROMPT,SCHEMA,payload],sort_keys=True).encode()).hexdigest()
     cache=ROOT/'data/cache/cv'
     cache.mkdir(parents=True,mode=0o700,exist_ok=True)
@@ -140,7 +151,7 @@ def generate(cv,job,v,contact,folder,*,fresh=False):
             plan=json.loads(file.read_text())
         else:
             with httpx.Client(timeout=150,trust_env=False) as client:
-                plan=ask(client,PROMPT,SCHEMA,payload)
+                plan=request(client,instruction,SCHEMA,payload)
         try:
             summary,skills,selected,audit=check(plan,ev,work)
             break
@@ -155,7 +166,8 @@ def generate(cv,job,v,contact,folder,*,fresh=False):
                 break
             print('Secondo tentativo CV:',exc)
             payload['correction']=str(exc)
-    file.write_text(json.dumps(plan,ensure_ascii=False,indent=2))
+    if editorial is None:
+        file.write_text(json.dumps(plan,ensure_ascii=False,indent=2))
     def title(k):
         g=groups[k]
         meta=' '.join(g['meta'])

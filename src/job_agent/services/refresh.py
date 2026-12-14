@@ -21,7 +21,9 @@ def discover(client,boards,errors):
     return ashby(client,{**boards,'spaak':'Spaak'}) + collect(client,errors)
 
 
-def selection(db,hidden,cv,prefs):
+def selection(db,hidden,cv,prefs,*,v7=False):
+    from job_agent import editorial
+    style=editorial.preferences() if v7 else None
     from job_agent.persistence.archive import locate
     jobs = [dict(j) for j in db.execute("SELECT * FROM jobs WHERE fetch_status='retrieved' ORDER BY id")
             if j['id'] not in hidden and j['title'] and j['description']]
@@ -34,6 +36,13 @@ def selection(db,hidden,cv,prefs):
         if job['id'] in skip or job['existing'] or EXCLUDE.search(job['title']) or danish_required(job['description']):
             continue
         value = cached(db,job,cv,prefs)
+        if v7:
+            plan = editorial.saved(job,cv,prefs,style)
+            if not plan or plan['band'] not in editorial.BANDS[:3] or (value and exclusion(value,False)):
+                continue
+            score = scores(job,value)[0] if value else 0
+            ready.append((editorial.BANDS.index(plan['band'])*200-score,job['id']))
+            continue
         if (not value or value['eligibility']!='compatibile' or value['priority']=='bassa'
                 or exclusion(value,False)):
             continue
@@ -42,10 +51,10 @@ def selection(db,hidden,cv,prefs):
     return [ident for _,ident in sorted(ready)[:5]]
 
 
-def generate_top(db,client,hidden,cv,prefs,progress,counts,errors):
+def generate_top(db,client,hidden,cv,prefs,progress,counts,errors,*,v7=False):
     from job_agent.providers.metrics import batch_client
     from job_agent.services.applications import prepare
-    ids = selection(db,hidden,cv,prefs)
+    ids = selection(db,hidden,cv,prefs,v7=v7)
     if not ids:
         return 'Nessuna nuova offerta idonea con valutazione aggiornata'
     contact = json.loads((ROOT/'profile/profile.json').read_text())
@@ -56,7 +65,12 @@ def generate_top(db,client,hidden,cv,prefs,progress,counts,errors):
         for i,ident in enumerate(ids):
             progress('Bozze',i,len(ids))
             try:
-                prepare(db,ident,cv,prefs,contact,ROOT/'applications',letter=True)
+                if v7:
+                    from job_agent import editorial
+                    row=db.execute('SELECT * FROM jobs WHERE id=?',(ident,)).fetchone()
+                    editorial.run(db,row,cv,prefs,contact)
+                else:
+                    prepare(db,ident,cv,prefs,contact,ROOT/'applications',letter=True)
                 counts['bozze'] = counts.get('bozze',0)+1
             except StopBatch as exc:
                 progress('Bozze',i,len(ids))
@@ -193,8 +207,27 @@ def batch(action,budget,hidden,update):
             if action=='boards':
                 return 'Conclusa con errori' if errors else 'Elaborazione conclusa'
         cv,prefs = profile()
-        if action=='top':
-            return generate_top(db,client,hidden,cv,prefs,progress,counts,errors)
+        if action in ('top','top7'):
+            return generate_top(db,client,hidden,cv,prefs,progress,counts,errors,v7=action=='top7')
+        if action=='all7':
+            from job_agent import editorial
+            style=editorial.preferences()
+            jobs=[dict(r) for r in db.execute("SELECT * FROM jobs WHERE fetch_status='retrieved' AND trim(description)!=''")
+                  if r['id'] not in hidden and r['title'] and not EXCLUDE.search(r['title'])]
+            skip=duplicates(jobs)
+            jobs=[j for j in jobs if j['id'] not in skip and not editorial.saved(j,cv,prefs,style)]
+            for i,j in enumerate(jobs):
+                progress('Valutazione V7',i,len(jobs))
+                try:
+                    result=editorial.plan(client,j,cv,prefs,style)
+                    counts[result['band']]=counts.get(result['band'],0)+1
+                except StopBatch as exc:
+                    progress('Valutazione V7',i,len(jobs))
+                    return str(exc)
+                except (ValueError,TypeError,KeyError,OSError,httpx.HTTPError) as exc:
+                    errors.append(j['id']+' · '+type(exc).__name__)
+            progress('Valutazione V7',len(jobs),len(jobs))
+            return 'Conclusa con errori' if errors else 'Elaborazione conclusa'
         phases = ['web','all'] if action=='sync' else [action]
         for phase in phases:
             web = phase=='web'
