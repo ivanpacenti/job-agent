@@ -1,0 +1,47 @@
+"""Append call metadata only, including retries. No prompts, keys or completions."""
+import json
+from datetime import datetime, timezone
+from time import perf_counter
+import warnings
+from job_agent.config import ROOT
+
+
+def usage(provider,model,body):
+    if provider=='ollama':
+        return dict(input=body.get('prompt_eval_count'),output=body.get('eval_count'),
+                    load_ns=body.get('load_duration'),estimated_usd=0.0)
+    data=body.get('usage') or {}
+    n,m=data.get('prompt_tokens'),data.get('completion_tokens')
+    cached=(data.get('prompt_tokens_details') or {}).get('cached_tokens',0) or 0
+    cost=None
+    if model=='gpt-5.4-mini' and n is not None and m is not None:
+        cost=round(((n-cached)*.75+cached*.075+m*4.5)/1e6,9)
+    return dict(input=n,output=m,cached=cached,estimated_usd=cost)
+
+
+class Meter:
+    def __init__(self,client,stage,provider,model):
+        self.client=client
+        self.row=dict(stage=stage,provider=provider,model=model,ok=False,
+                      timestamp=datetime.now(timezone.utc).isoformat(),
+                      **usage(provider,model,{}))
+        self.start=perf_counter()
+
+    def post(self,*args,**kwargs):
+        response=self.client.post(*args,**kwargs)
+        self.row['http_status']=response.status_code
+        try:
+            self.row.update(usage(self.row['provider'],self.row['model'],response.json()))
+        except (ValueError,TypeError,AttributeError):
+            pass
+        return response
+
+    def save(self):
+        self.row['seconds']=round(perf_counter()-self.start,4)
+        try:
+            path=ROOT/'data/provider-calls.jsonl'
+            path.parent.mkdir(parents=True,exist_ok=True)
+            with path.open('a') as stream:
+                stream.write(json.dumps(self.row)+'\n')
+        except OSError as exc:
+            warnings.warn(f'Metriche non salvate: {exc}')

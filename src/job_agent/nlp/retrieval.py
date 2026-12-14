@@ -1,5 +1,5 @@
 """Local evidence retrieval. No API, model downloads, database or generator imports."""
-from . import grounding, runtime
+from . import grounding, runtime, claims as atomic
 import argparse
 import hashlib
 import json
@@ -96,14 +96,17 @@ def check(kind,path,profile,claims,company='',ad='',extra=()):
         missing_context=grounding.gaps(text,premise)
         if missing_context:
             notes.append('Contesto non documentato nelle fonti vicine: '+', '.join(missing_context))
-        verdict=runtime.assess(premise,text)
+        # Skills lists are checked by token and evidence rules, not sentence NLI.
+        is_list=kind=='CV' and text.count(',')>=2 and not text.endswith('.') and all(
+            len(term.split())<=3 for term in text.split(','))
+        verdict=None if is_list else atomic.assess(premise,text)
         if verdict and verdict['label']!='entailment':
             notes.append('NLI da verificare: '+verdict['label'])
         if missing:
             notes.append('Tecnologie senza riscontro'+(' presso '+employer if employer else '')+': '+', '.join(sorted(missing)))
         if nums:
             notes.append('Numeri da verificare: '+', '.join(sorted(nums)))
-        if similarities[top[0]]<float(OPTIONS.get("threshold",.16)):
+        if max(similarities)<float(OPTIONS.get("threshold",.16)):
             notes.append('Somiglianza lessicale debole')
         if re.search(r'\b(led|managed a team|expert|fluent|certified|owned|architected)\b',text,re.I) and not re.search(r'\b(led|managed a team|expert|fluent|certified|owned|architected)\b',support,re.I):
             notes.append('Livello di responsabilità o qualifica da confermare')
@@ -125,6 +128,7 @@ def check(kind,path,profile,claims,company='',ad='',extra=()):
     for m in matches:
         if m['nli']:
             verdict=m['nli']
+            lines.extend([f"- {a['label']} ({a['confidence']:.1%}) | {a['claim']}" for a in verdict['atoms']])
             lines.extend([f"### NLI {verdict['label']} ({verdict['confidence']:.1%})",m['text'],
                           *[f"- L{r['line']} | {r['text']}" for r in m['sources']]])
         if m['issues']:
