@@ -12,8 +12,8 @@ from job_agent.persistence.database import connect
 from job_agent.persistence.reviews import profile, category
 from job_agent.services import tracking
 
-BATCH = {'all7':'Analizza tutte V7','top7':'Bozze V7','recover':'Recupero locale','boards':'Importa portali','top':'Prepara fino a 5 bozze','web':'Recupera descrizioni','all':'Analizza tutte','sync':'Aggiornamento completo'}
-TITLES = {'assess7':'Valuta V7','draft7':'Bozza V7',**BATCH,'approve':'Approva descrizione','import':'Importa da Apple Mail', 'match':'Analizza', 'generate':'Genera candidatura',
+BATCH = {'all7':'Analizza tutte','top7':'Prepara bozze','recover':'Recupero locale','boards':'Importa portali','top':'Prepara fino a 5 bozze','web':'Recupera descrizioni','all':'Analizza tutte','sync':'Aggiornamento completo'}
+TITLES = {'assess7':'Analizza','draft7':'Prepara bozza',**BATCH,'import':'Importa da Apple Mail', 'match':'Analizza', 'generate':'Genera candidatura',
           'fresh':'Rigenera', 'submitted':'Registra invio', 'archive':'Archivia', 'restore':'Ripristina'}
 
 
@@ -53,9 +53,6 @@ def perform(action, ident):
         row = db.execute('SELECT * FROM jobs WHERE id=?',(ident,)).fetchone()
         if not row:
             raise ValueError('Offerta assente')
-        if action=='approve':
-            from .refresh import approve
-            return approve(db,row)
         if action in ('archive','restore'):
             marker = ROOT/'data/dashboard-archive'/ident
             marker.parent.mkdir(exist_ok=True,mode=0o700)
