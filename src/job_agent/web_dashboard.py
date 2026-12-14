@@ -91,6 +91,8 @@ def listing(root, archive):
         return []
     rows = []
     cv, prefs = profile()
+    from .editorial import saved,preferences
+    style = preferences()
     hidden = archived()
     with closing(sqlite3.connect(target.as_uri()+'?mode=ro', uri=True)) as db:
         db.row_factory = sqlite3.Row
@@ -124,7 +126,7 @@ def listing(root, archive):
             elif deadline and deadline < date.today().isoformat():
                 priority = 'scaduta'
             docs, reports, sent = archive.get(ident, ({},{},''))
-            rows.append(dict(id=ident,reason=reason,candidate=candidate, title=title or 'Ruolo da recuperare',
+            rows.append(dict(id=ident,v7=saved(job,cv,prefs,style) if ad else None,reason=reason,candidate=candidate, title=title or 'Ruolo da recuperare',
                 company=job['company'] or 'Azienda sconosciuta', ad=ad, status=status,
                 url=job['source_url'] or job['url'], priority=priority, deadline=deadline,
                 **details(review,job), sent=sent, reports=reports, archived=ident in hidden,
@@ -151,16 +153,20 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         host = f'127.0.0.1:{self.server.server_port}'
-        if (self.path!='/tasks' or self.headers.get('Host')!=host
+        if (self.path not in ('/tasks','/feedback') or self.headers.get('Host')!=host
                 or self.headers.get('Origin')!='http://'+host
                 or self.headers.get('Content-Type')!='application/json'
                 or self.headers.get('X-Job-Agent')!='dashboard'):
             return self.send_error(403)
         try:
             length = int(self.headers.get('Content-Length','0'))
-            if not 0 < length <= 512:
+            if not 0 < length <= 8192:
                 raise ValueError
             request = json.loads(self.rfile.read(length))
+            if self.path=='/feedback':
+                from .editorial import feedback
+                feedback(request['note'])
+                return self.reply(b'{}','application/json')
             if 'budget' in request:
                 QUEUE.enqueue(request['action'],request['id'],request['budget'])
             else:
