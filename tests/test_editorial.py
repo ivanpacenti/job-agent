@@ -96,6 +96,20 @@ class Editorial(unittest.TestCase):
         self.assertTrue((self.root/'CV.pdf').read_bytes().startswith(b'%PDF'))
         self.assertEqual(len(json.loads((self.root/'Editorial.json').read_text())['reviews']),2)
 
+    def test_restore_recent_role_before_render(self):
+        profile=PROFILE.replace('EDUCATION','Previous | Developer\n2023 - 2024\n- Built React interfaces.\nEDUCATION')
+        cv=editorial.cv
+        _,_,ev,work=cv.parse(profile)
+        claim=dict(text='Built React interfaces.',sources=['L11'])
+        plan=dict(profile=claim,skills=[dict(text='React',sources=['L11'])],bullets=[claim])
+        with patch.object(cv,'gateway',return_value=('openai','test',unittest.mock.Mock(return_value=plan))) as gw:
+            md,pdf=cv.generate(profile,JOB,V,{},self.root,fresh=True,editorial={})
+            self.assertEqual(gw.return_value[2].call_count,1)
+        self.assertIn('Built React interfaces.',md)
+        self.assertIn('Developed Python services.',md)
+        self.assertTrue(pdf.startswith(b'%PDF'))
+        self.assertEqual(len(plan['bullets']),1)
+
     def test_unresolved(self):
         self.reviews=['unsupported']*2
         with self.assertRaisesRegex(editorial.ReviewFailure,'Lettera.*final phrase.*Editorial.json'):
