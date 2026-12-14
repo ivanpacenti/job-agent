@@ -7,7 +7,7 @@ from job_agent.providers.gateway import gateway
 from job_agent.generation.pdf import letter_pdf
 PROVIDER,MODEL,ask=gateway('letter')
 
-def write_letter(items,j,md,cv,folder):
+def write_letter(items,j,md,cv,folder,*,fresh=False):
     from .cv import public_text
     from job_agent.nlp.retrieval import skills
     short=any('300 parole' in x for x in items)
@@ -28,7 +28,7 @@ Do not invent scale, ownership, real-time work, startup experience or availabili
     key=folder_cache/(digest+'.json')
     from job_agent.nlp.grounding import gaps
     for attempt in range(2):
-        if not attempt and key.is_file():
+        if not fresh and not attempt and key.is_file():
             response=json.loads(key.read_text())
         else:
             with httpx.Client(trust_env=False,timeout=120) as client:
@@ -58,7 +58,7 @@ Do not invent scale, ownership, real-time work, startup experience or availabili
         payload['correction']=problems
     if not body or len(body.split())>300:
         raise ValueError('Lettera vuota o troppo lunga. CV salvato.')
-    if attempt or not key.exists():
+    if fresh or attempt or not key.exists():
         folder_cache.mkdir(mode=0o700,parents=True,exist_ok=True)
         tmp=key.with_suffix(f'.{os.getpid()}.tmp')
         tmp.write_text(json.dumps(response))
