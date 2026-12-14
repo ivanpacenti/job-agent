@@ -78,7 +78,7 @@ class Test(unittest.TestCase):
             ref=next(k for k,x in ev.items() if x['entry']==work[0] and x['bullet'])
             claim={'text':'Python','sources':[ref]}
             plan={'profile':claim,'skills':[claim],'bullets':[claim]}
-            with patch.object(letter,'ROOT',Path(d)),patch.object(cv5,'ROOT',Path(d)),patch.object(cv5,'ask',return_value=plan),patch.object(letter,'ask',return_value={'body':'Example text'}):
+            with patch.object(letter,'ROOT',Path(d)),patch.object(cv5,'ROOT',Path(d)),patch.object(cv5,'ask',return_value=plan),patch.object(letter,'ask',return_value={'body':'I am applying to '+j['company']+'.'}):
                 folder=apply.prepare(db,j['id'],CV,'',{},Path(d),True)
             for name in ('CV.pdf','Cover_letter.pdf'):
                 self.assertTrue(next((folder/'current').glob('*'+name)).read_bytes().startswith(b'%PDF'))
