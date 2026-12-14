@@ -20,6 +20,9 @@ from job_agent.services.recovery import recover, trusted, duplicates, import_dir
 
 
 def batch_error(ident, stage, exc):
+    from job_agent.editorial import ReviewFailure
+    if isinstance(exc, ReviewFailure):
+        return f'{ident} · {stage} · {exc}'
     detail = type(exc).__name__
     if isinstance(exc, ValueError) and str(exc).strip():
         detail += ' · ' + ' '.join(str(exc).split())[:180]
