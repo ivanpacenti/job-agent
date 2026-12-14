@@ -1,5 +1,6 @@
 """Evidence-based generation and one-page fitting."""
 from job_agent.nlp import grounding
+from . import selection
 from job_agent.nlp.retrieval import skills as technologies
 import hashlib
 import json
@@ -150,13 +151,21 @@ def generate(cv,job,v,contact,folder,*,fresh=False,editorial=None):
                  hints=[r['label'] for r in v['requirements'] if r['esito']=='soddisfatto'])
     query=job['title']+' '+ ' '.join(r.get('job_quote','') for r in v['requirements'] if r.get('type')=='tecnico')
     payload['ranked_ids']=grounding.rank(query+' '+job['description'][:1200],ev)
+    focus = (editorial or {}).get('strategy',{}).get('focus',[])
+    guide = selection.brief(job,ev,work,focus,payload['ranked_ids'])
+    payload['selection'] = {k:v for k,v in guide.items() if k!='priority'}
     required = {owner:[k for k,x in ev.items() if x['entry']==owner and x['bullet']]
                 for owner in work[:2]}
     payload['required_employers'] = {owner:refs for owner,refs in required.items() if refs}
     instruction= PROMPT + """
 Include at least one separate work bullet for EACH required_employers entry.
 Use only listed evidence IDs for that employer. Keep the current role even when
-an older role is more relevant. Never combine employers in a bullet."""
+an older role is more relevant. Never combine employers in a bullet.
+Use selection.lead as a source for an early experience bullet. Include the
+supported core terms there, not only in the skills section. Consider selection.project
+when it demonstrates another relevant capability. Give more room to relevant
+employers even when less recent. Avoid repeating a project description. Prefer
+6-8 bullets in total, concise enough to keep one page. No invented outcomes."""
     request=ask
     if editorial is not None:
         request=gateway('editorial')[2]
@@ -178,6 +187,8 @@ the most relevant bullet first per employer. Style and previous drafts are not e
             with httpx.Client(timeout=150,trust_env=False) as client:
                 plan=request(client,instruction,SCHEMA,payload)
         try:
+            validate(plan,SCHEMA)
+            plan=selection.enrich(plan,ev,guide)
             plan=complete_recent(plan,ev,required,query+' '+job['description'][:1200])
             summary,skills,selected,audit=check(plan,ev,work)
             break
@@ -204,19 +215,19 @@ the most relevant bullet first per employer. Style and previous drafts are not e
             elif 'Awarded ' in meta:
                 dates=meta.split('Awarded ')[-1].strip()
         return g['title']+(' | '+dates if dates else '')
-    projects=[k for k in selected if groups[k]['kind']=='project']
-    for n,p,b in [(3,2,2),(3,2,1),(3,1,1),(2,1,1),(1,1,1),(1,0,0)]:
+    for selected in selection.layouts(audit,ev,work,guide):
+        projects=[k for k in selected if groups[k]['kind']=='project']
         out=['# '+lines[0].strip().title(),' | '.join(str(x) for x in
              [lines[2].removeprefix('Professional base: ').strip(),contact.get('email'),contact.get('phone')] if x),
              *(['## Profile',summary] if summary else []),'## Experience']
         for k in work[:2]:
             out.append('### '+title(k))
-            out.extend('- '+s for s in selected.get(k,[])[:n])
-        if projects and p:
+            out.extend('- '+s for s in selected.get(k,[]))
+        if projects:
             out.append('## Selected Projects')
-            for k in projects[:p]:
+            for k in projects:
                 out.append('### '+title(k))
-                out.extend('- '+s for s in selected[k][:b])
+                out.extend('- '+s for s in selected[k])
         out+=['## Technical Skills',', '.join(skills[:12]),'## Education']
         out.extend(title(k) for k,g in groups.items() if g['kind']=='education')
         languages=[e['text'] for e in ev.values() if e['kind']=='languages']
@@ -226,7 +237,7 @@ the most relevant bullet first per employer. Style and previous drafts are not e
             out.append('## Earlier Experience')
             for k in work[2:]:
                 out.append(title(k))
-                if n>1 and selected.get(k):
+                if selected.get(k):
                     out.append('- '+selected[k][0])
         md='\n\n'.join(out)+'\n'
         try:
@@ -237,5 +248,8 @@ the most relevant bullet first per employer. Style and previous drafts are not e
     else:
         raise ValueError('CV troppo lungo anche dopo la riduzione dei contenuti')
     folder.mkdir(parents=True,mode=0o700,exist_ok=True)
+    report=selection.extraction_report(pdf,md,guide)
+    report.update(lead=guide['lead'],project=guide['project'],core=guide['core'])
+    (folder/'CV_coverage.json').write_text(json.dumps(report,indent=2))
     (folder/'Evidence.json').write_text(json.dumps([a for a in audit if a['text'] in md],ensure_ascii=False,indent=2))
     return md,pdf
