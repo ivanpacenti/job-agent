@@ -157,9 +157,15 @@ def same_page(company,left,right):
 def import_direct(db,rows,past,hidden):
     pending = [dict(j) for j in db.execute("""SELECT * FROM jobs WHERE trim(coalesce(description,''))=''
                AND coalesce(fetch_status,'')!='closed'""") if j['id'] not in hidden]
+    existing = {(norm(j['company']),norm(j['title']),j['source_url']) for j in
+                db.execute("SELECT company,title,source_url FROM jobs WHERE source_url IS NOT NULL")}
     linked = 0
     with db:
         for ident,title,company,body,url,raw in rows:
+            key = norm(company),norm(title),url
+            if key in existing:
+                continue
+            existing.add(key)
             meta = json.loads(raw)
             place = city(meta.get('location'))
             matches = [j for j in pending if place and city(j.get('email_location'))==place
