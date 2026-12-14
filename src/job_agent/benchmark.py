@@ -44,7 +44,7 @@ NLI = [
 
 def retrieval():
     evidence = {i:dict(text=t,kind='work',bullet=True) for i,(_,t) in enumerate(CASES)}
-    positions = [grounding.rank(q,evidence).index(i)+1 for i,(q,_) in enumerate(CASES)]
+    positions = [grounding.rank(q,evidence,benchmark=True).index(i)+1 for i,(q,_) in enumerate(CASES)]
     return dict(top1=positions.count(1),top3=sum(i<=3 for i in positions),total=len(positions),ranks=positions)
 
 
