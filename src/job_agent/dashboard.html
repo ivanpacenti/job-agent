@@ -30,12 +30,25 @@ details{border-top:1px solid #dce3ed;padding:13px 0}summary{cursor:pointer;font-
 pre{white-space:pre-wrap;font:inherit;line-height:1.65}li{margin:6px 0}
 #metrics{display:flex;flex-wrap:wrap;gap:16px;margin:18px 0}#metrics div{flex:1}#metrics b{display:block}
 @media(max-width:780px){section{display:block}aside{max-height:30vh;min-height:0}article{max-height:none;min-height:0;padding:16px}#stats{grid-template-columns:1fr 1fr}#stats button{padding:7px 12px}header small{display:none}header button{margin-left:auto}nav>*{flex:1;max-width:100%}}
+
+#stats{grid-template-columns:repeat(auto-fit,minmax(125px,1fr))}
+#metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(125px,1fr))}
+#bar{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+#bar button,.primary{background:#2150ad;color:white}
+#tasks{background:white;border-radius:10px;padding:8px 14px;margin:10px 0;border:1px solid #d6deea}
+#queue{max-height:160px;overflow:auto}
+#error,.bad{color:#a1342b}.good{color:#086345}.warn{color:#975d04}
+progress{display:block;width:100%;accent-color:#147758;margin:6px 0}
+.actions{gap:7px}.actions button{font-size:14px}
+article,aside{min-height:320px;max-height:calc(100vh - 415px)}
+@media(max-width:780px){article{max-height:none}aside{min-height:0;max-height:32vh}}
 </style>
-<header><span class="logo">J</span><strong>Job Agent</strong><small>● Solo locale</small><button id="refresh">Aggiorna</button></header>
-<main><h1>Opportunità</h1><div id="stats"></div>
+<header><span class="logo">J</span><strong>Job Agent</strong><small>● Server locale</small><button id="refresh">Aggiorna</button></header>
+<main><div id="bar"><h1>Opportunità</h1><small id="cost"></small><button id="mail">Importa da Apple Mail</button></div>
+<details id="tasks"><summary id="state">Coda di lavoro</summary><div id="queue"></div></details><div role="alert" id="error"></div><div id="stats"></div>
 <nav><input id="query" type="search" placeholder="Cerca azienda, ruolo o competenza" aria-label="Cerca">
 <select id="priority" aria-label="Priorità"></select><select id="category" aria-label="Categoria"></select>
-<select id="sort" aria-label="Ordina"><option>Per priorità</option><option>Per scadenza</option><option>Per azienda</option></select>
+<select id="sort" aria-label="Ordina"><option>Per priorità</option><option>Per scadenza</option><option>Per azienda</option><option>Copertura tecnica</option></select>
 <button id="reset">Azzera filtri</button></nav>
 <div class="muted" id="count" role="status">Caricamento…</div>
 <section><aside aria-label="Offerte"></aside><article aria-label="Dettagli"></article></section></main>
@@ -47,7 +60,42 @@ const add=(parent,tag,text='',cls='')=>{
 }
 let jobs=[], selected=null, view=0
 const views=[['Tutte le offerte',()=>true],['Priorità alta',j=>j.priority==='alta'],
-  ['Con PDF',j=>Object.keys(j.docs).length],['Invii registrati',j=>j.sent]]
+  ['Con PDF',j=>Object.keys(j.docs).length],['Invii registrati',j=>j.sent],['Archiviate',j=>j.archived]]
+let version=-1
+const labels={import:'Importa gli avvisi LinkedIn da Apple Mail senza ricerca web?',match:'Analizza con il provider configurato? Può comportare costi API.',
+generate:'Prepara CV e lettera? Può comportare costi API. Nessun invio.',
+fresh:'Crea una nuova versione di CV e lettera con nuove chiamate API a pagamento? Lo storico resta disponibile.',
+submitted:'Confermi di avere già inviato questa versione? Registra solo la ricevuta locale.',
+archive:'Archivia questa offerta? Potrai ripristinarla.',restore:'Ripristina questa offerta?'}
+async function enqueue(action,j){
+  if(!confirm((j?j.company+' · '+j.title+'\n':'')+labels[action]))return
+  try{
+    const res=await fetch('/tasks',{method:'POST',headers:{'Content-Type':'application/json','X-Job-Agent':'dashboard'},body:JSON.stringify({action,id:j?.id||''})})
+    if(!res.ok)throw Error()
+    $('#error').textContent=''
+    $('#tasks').open=true
+    await poll()
+  }catch{$('#error').textContent='Richiesta non confermata. Controlla la coda prima di riprovare.'}
+}
+async function poll(){
+  try{
+    const res=await fetch('/tasks')
+    if(!res.ok)throw Error()
+    const data=await res.json(), rows=data.tasks
+    const busy=rows.filter(t=>t.state.startsWith('in ')).length
+    $('#state').textContent='Coda · '+busy+' attive o in attesa'+(rows.length?' · '+rows[0].title+' '+rows[0].state:'')
+    $('#queue').replaceChildren()
+    for(const t of rows){
+      const job=jobs.find(j=>j.id===t.id)
+      add($('#queue'),'div',[t.title,job?job.company+' '+job.title:t.id,t.state,t.message,t.seconds!=null?t.seconds+' s':''].filter(Boolean).join(' · '),t.state==='errore'?'bad':'muted')
+    }
+    if(version!==data.version){version=data.version;await load()}
+  }catch{$('#state').textContent='Coda non raggiungibile'}
+}
+$('#mail').onclick=()=>enqueue('import')
+function deadline(j){
+  return !j.deadline?'Scadenza N/D':j.deadline+(j.days===0?' · oggi':j.days>0?' · '+j.days+' gg':' · scaduta')
+}
 function badge(parent,j){add(parent,'span',j.priority,'tag '+j.priority)}
 function panel(title,content,open=false){
   const box=add(detail,'details'); box.open=open; add(box,'summary',title)
@@ -62,7 +110,19 @@ function show(j){
   add(detail,'h2',j.title)
   add(detail,'small',[j.category,'ID '+j.id,j.sent?'Invio registrato il '+j.sent:Object.keys(j.docs).length?'Bozza':''].filter(Boolean).join(' · '))
   const actions=add(detail,'div','','actions')
+  const commands=add(detail,'div','','actions')
+  function command(action,label,cls=''){add(commands,'button',label,cls).onclick=()=>enqueue(action,j)}
+  const pdf=Object.keys(j.docs).length>0
+  if(!j.archived && j.status==='retrieved' && j.ad && j.priority!=='scaduta'){
+    command('match','Analizza')
+    if(!j.sent)command(pdf?'fresh':'generate',pdf?'Rigenera':'Genera candidatura','primary')
+  }
+  if(pdf&&!j.sent)command('submitted','Segna come inviata')
+  if(j.archived)command('restore','Ripristina')
+  else command('archive','Archivia')
   for(const [id,name] of Object.entries(j.docs)){
+    const preview=add(actions,'a',name.endsWith('_CV.pdf')?'Anteprima CV':'Anteprima lettera')
+    preview.href='/preview/'+id;preview.target='_blank';preview.rel='noopener'
     const a=add(actions,'a',name.endsWith('_CV.pdf')?'Scarica CV':'Scarica lettera','pdf')
     a.href='/pdf/'+id;a.download=name
   }
@@ -70,9 +130,16 @@ function show(j){
     const a=add(actions,'a','Apri annuncio ↗');a.href=j.url;a.target='_blank';a.rel='noopener noreferrer'
   }
   const metrics=add(detail,'div');metrics.id='metrics'
-  for(const [label,value] of [['Scadenza',j.deadline],['Requisiti tecnici',r.technical_count],['Idoneità',r.eligibility],['Logistica',r.logistics]]){
-    const cell=add(metrics,'div');add(cell,'small',label);add(cell,'b',value||'N/D')
+  for(const [label,value] of [['Scadenza',deadline(j)],['Pubblicata',j.published],['CV creato',j.created],['Requisiti tecnici',r.technical_count],['Idoneità',r.eligibility],['Logistica',r.logistics]]){
+    const cell=add(metrics,'div');add(cell,'small',label);add(cell,'b',value||'N/D',value==='compatibile'?'good':value==='incompatibile'?'bad':value==='da confermare'?'warn':'')
   }
+  if(j.score!=null){
+    add(detail,'b','Copertura tecnica · '+j.score+'%')
+    const bar=add(detail,'progress');bar.max=100;bar.value=j.score
+    add(detail,'small','Quota dei requisiti tecnici soddisfatti, senza ponderazione.')
+  }
+  if(j.original!==j.priority&&!['chiusa','scaduta'].includes(j.priority))add(detail,'p','Priorità tecnica mostrata separatamente. La logistica resta da confermare.','warn')
+  if(j.missing.length)panel('Requisiti tecnici mancanti o da verificare',j.missing.join('\n'))
   if(r.summary)add(detail,'p',r.summary)
   else if(!r.technical_count)add(detail,'p','Valutazione aggiornata non disponibile.','muted')
   if(r.flags?.length){add(detail,'b','Da controllare');const ul=add(detail,'ul');for(const f of r.flags)add(ul,'li',f)}
@@ -83,21 +150,23 @@ function show(j){
 }
 function draw(){
   $('#stats').replaceChildren()
+  const pool=jobs.filter(j=>view===4?j.archived:!j.archived)
   views.forEach(([label,test],i)=>{
     const b=add($('#stats'),'button',label,i===view?'active':'')
-    add(b,'b',jobs.filter(test).length);b.onclick=()=>{view=i;draw()}
+    add(b,'b',jobs.filter(j=>i===4?j.archived:!j.archived&&test(j)).length);b.onclick=()=>{view=i;draw()}
   })
   const q=$('#query').value.trim().toLowerCase(), p=$('#priority').value,c=$('#category').value
-  const rows=jobs.filter(j=>views[view][1](j)&&(!p||p===j.priority)&&(!c||c===j.category)&&
+  const rows=pool.filter(j=>views[view][1](j)&&(!p||p===j.priority)&&(!c||c===j.category)&&
     [j.title,j.company,j.ad,j.id].join(' ').toLowerCase().includes(q))
   if($('#sort').selectedIndex===1)rows.sort((a,b)=>(a.deadline||'9999').localeCompare(b.deadline||'9999'))
   if($('#sort').selectedIndex===2)rows.sort((a,b)=>a.company.localeCompare(b.company))
-  $('#count').textContent=rows.length+' offerte su '+jobs.length
+  if($('#sort').selectedIndex===3)rows.sort((a,b)=>(b.score??-1)-(a.score??-1))
+  $('#count').textContent=rows.length+' offerte su '+pool.length
   list.replaceChildren();show(rows.find(j=>j.id===selected)||rows[0])
   for(const j of rows){
     const b=add(list,'button','',j.id===selected?'active':''),line=add(b,'div','','line')
     add(line,'small',j.company);badge(line,j);add(b,'strong',j.title)
-    add(b,'small',[j.deadline||'Scadenza N/D',j.sent?'Invio registrato':Object.keys(j.docs).length?'PDF disponibile':''].filter(Boolean).join(' · '))
+    add(b,'small',[deadline(j),j.score!=null?j.score+'% tecnico':'',j.sent?'Invio registrato':Object.keys(j.docs).length?'PDF disponibile':''].filter(Boolean).join(' · '))
     b.onclick=()=>{list.querySelector('.active')?.classList.remove('active');b.classList.add('active');show(j)}
   }
 }
@@ -111,9 +180,12 @@ async function load(){
       el.value=old;if(!el.value)el.selectedIndex=0
     }
     draw()
+    const cost=await (await fetch('/costs')).json()
+    $('#cost').textContent='OpenAI · $'+cost.usd.toFixed(4)+' stimati su '+cost.calls+' chiamate registrate · ricerca web esclusa'+(cost.unknown?' · '+cost.unknown+' senza stima':'')
   }catch{ $('#count').textContent='Aggiornamento fallito. Controlla il server e il database locale.' }
 }
 $('nav').oninput=draw;$('#refresh').onclick=load
 $('#reset').onclick=()=>{view=0;$('#query').value='';document.querySelectorAll('select').forEach(el=>el.selectedIndex=0);draw()}
-load()
+async function tick(){await poll();setTimeout(tick,2000)}
+tick()
 </script></html>
