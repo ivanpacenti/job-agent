@@ -37,8 +37,8 @@ class Editorial(unittest.TestCase):
             self.asked.append((prompt,data))
             if prompt==editorial.STRATEGY:
                 result=dict(band='Stretch opportunity',reason='Python',direct=[
-                    dict(task='API',reason='Python',sources=['L7','L8'])],transferable=[],
-                    gaps=[],questions=[],cv_angle='Backend',letter_angle='Testing')
+                    dict(task='API',quote='Python APIs',weight='primary',reason='Python',sources=['L7','L8'])],transferable=[],
+                    distance='adjacent',screening='OK',gaps=[],questions=[],cv_angle='Backend',letter_angle='Testing')
             elif prompt==editorial.EDITOR:
                 result=dict(verdict=self.reviews.pop(0),notes=['Check scope'])
             elif 'body' in schema['properties']:
@@ -84,3 +84,37 @@ class Editorial(unittest.TestCase):
         with patch('job_agent.persistence.reviews.cached',return_value=None),patch('job_agent.generation.dossier.audits'):
             editorial.run(None,JOB,PROFILE,'',{})
         self.assertEqual(len(list(self.root.glob('applications/*/current/*_CV.pdf'))),1)
+
+
+class TransferTest(unittest.TestCase):
+    def setUp(self):
+        self.ad = 'Build mobile features in React Native. Maintain backend services. Improve tooling.'
+        self.proofs = {k:dict(kind='work',bullet=True,text=v) for k,v in
+                       [('L7','Developed Flutter helpdesk app'),('L8','Built REST services')]}
+        self.value = dict(distance='adjacent',band='Weak match',gaps=['React Native'],
+                          direct=[dict(weight='core',quote='backend services',sources=['L8'])],
+                          transferable=[dict(weight='primary',quote='mobile features',sources=['L7'])])
+
+    def check(self):
+        return editorial.calibrate(self.value,self.ad,self.proofs)['band']
+
+    def test_mobile_bridge_preserves_gaps(self):
+        self.assertEqual(self.check(),'Stretch opportunity')
+        self.assertEqual(self.value['gaps'],['React Native'])
+        self.assertEqual(self.value['model_band'],'Weak match')
+
+    def test_no_upgrade(self):
+        for distance in ('distant','blocked'):
+            self.value.update(distance=distance,band='Not recommended')
+            self.assertEqual(self.check(),'Not recommended')
+        self.value.update(distance='adjacent',band='Weak match')
+        point=self.value['direct'][0]
+        for edit in (dict(weight='supporting'),dict(sources=['L7']),dict(quote='mobile features')):
+            self.value['direct']=[dict(point,**edit)]
+            self.assertEqual(self.check(),'Weak match')
+
+    def test_invalid_reference(self):
+        for edit in (dict(quote='Swift'),dict(sources=['L99'])):
+            self.value['direct']=[dict(weight='core',quote='backend services',sources=['L8']) | edit]
+            with self.assertRaises(ValueError):
+                self.check()
