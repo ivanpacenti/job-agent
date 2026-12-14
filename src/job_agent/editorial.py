@@ -81,6 +81,10 @@ from ERP integration. Check that the letter complements the CV and sounds natura
 without a sales pitch. Return pass if ready for human review, revise for material
 editorial defects, or unsupported if a claim lacks evidence. Give specific corrections
 with the problematic phrase and relevant evidence. Do not ask for invented claims.
+Ask for a rewrite if two bullets repeat the same accomplishment without adding
+new detail. Keep separate contributions to the same product. Check the first experience bullets and letter against the defining activity.
+If the candidate has direct relevant work, prefer a concrete example to a list
+of tools. Do not demand optional skills or turn a pilot into production.
 Only block for substantive issues. Pass with notes for minor stylistic suggestions.
 Use target letter if the CV can stay unchanged, cv for CV only, both if necessary.
 For any rejection, quote the exact offending text first in notes, explain in Italian
@@ -168,7 +172,7 @@ def write(client,folder,job,profile,prefs,contact,v,strategy,style):
     full = source(job,profile,prefs,style)
     # Cached analysis may infer unsupported scope. Supply only original vacancy
     # spans and candidate evidence references for prioritization.
-    focus = [dict(quote=x['quote'],sources=x['sources'])
+    focus = [dict(quote=x['quote'],sources=x['sources'],weight=x.get('weight','core'),direct=group=='direct')
              for group in ('direct','transferable') for x in strategy.get(group,[])]
     context = dict(strategy=dict(focus=focus),style=style,
                    scope="Preserve pilot, staging, local and academic scope. Only claim production when explicit.")
