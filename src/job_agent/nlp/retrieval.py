@@ -1,5 +1,5 @@
 """Local evidence retrieval. No API, model downloads, database or generator imports."""
-from . import grounding
+from . import grounding, runtime
 import argparse
 import hashlib
 import json
@@ -74,7 +74,7 @@ def check(kind,path,profile,claims,company='',ad='',extra=()):
             issues.append('Azienda non riconosciuta: '+employer)
             continue
         similarities=cosine_similarity(features.transform([text]),bank[sub])[0]
-        top=sorted(range(len(sub)),key=lambda i:-similarities[i])[:max(1,int(OPTIONS.get("top_k",3)))]
+        top=runtime.order(text,[texts[i] for i in sub],similarities,max(1,int(OPTIONS.get("top_k",3))))
         # Add exact context hits beyond top-k, still scoped to the same employer.
         remaining=grounding.qualifiers(text)
         for i in top:
@@ -96,7 +96,7 @@ def check(kind,path,profile,claims,company='',ad='',extra=()):
         missing_context=grounding.gaps(text,premise)
         if missing_context:
             notes.append('Contesto non documentato nelle fonti vicine: '+', '.join(missing_context))
-        verdict=grounding.inference(premise,text)
+        verdict=runtime.assess(premise,text)
         if verdict and verdict['label']!='entailment':
             notes.append('NLI da verificare: '+verdict['label'])
         if missing:
@@ -112,7 +112,7 @@ def check(kind,path,profile,claims,company='',ad='',extra=()):
     if not matches:
         issues.append('Nessuna affermazione analizzabile')
     count=len(issues)+sum(bool(m['issues']) for m in matches)
-    payload=dict(document=path.name,type=kind,company=company,sha256=hashlib.sha256(path.read_bytes()).hexdigest(),
+    payload=dict(local_models=dict(runtime.STATUS),document=path.name,type=kind,company=company,sha256=hashlib.sha256(path.read_bytes()).hexdigest(),
                  profile_sha256=hashlib.sha256(profile.encode()).hexdigest(),issues=issues,claims=matches,
                  status='Da verificare' if count else 'Nessun avviso automatico')
     if ad:
@@ -121,7 +121,12 @@ def check(kind,path,profile,claims,company='',ad='',extra=()):
     out.with_suffix('.json').write_text(json.dumps(payload,indent=2,ensure_ascii=False))
     lines=[f'# {kind} | '+payload['status'],f'{len(matches)} passaggi esaminati. {count} controlli da rivedere.',
            'TF-IDF su parole e caratteri. La similarità non dimostra la verità di una frase.',*issues]
+    lines.append('Modelli locali: '+str(runtime.STATUS))
     for m in matches:
+        if m['nli']:
+            verdict=m['nli']
+            lines.extend([f"### NLI {verdict['label']} ({verdict['confidence']:.1%})",m['text'],
+                          *[f"- L{r['line']} | {r['text']}" for r in m['sources']]])
         if m['issues']:
             lines.extend(['### '+' · '.join(m['issues']),m['text'],*['- L'+str(r['line'])+' | '+r['text'] for r in m['sources']]])
     if payload.get('job_terms_not_mentioned'):
