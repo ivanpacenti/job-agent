@@ -42,6 +42,9 @@ progress{display:block;width:100%;accent-color:#147758;margin:6px 0}
 .actions{gap:7px}.actions button{font-size:14px}
 article,aside{min-height:320px;max-height:calc(100vh - 415px)}
 @media(max-width:780px){article{max-height:none}aside{min-height:0;max-height:32vh}}
+button.primary:is(:hover,:focus-visible),#bar button:is(:hover,:focus-visible),.actions .pdf:is(:hover,:focus-visible){
+  color:#fff;background:#153d89;border-color:#153d89}
+button:focus-visible,a:focus-visible{outline:3px solid #5394ef;outline-offset:3px}
 </style>
 <header><span class="logo">J</span><strong>Job Agent</strong><small>● Server locale</small><button id="refresh">Aggiorna</button></header>
 <main><div id="bar"><h1>Opportunità</h1><small id="cost"></small><button id="feedback">Preferenze</button><button id="mail">Importa da Apple Mail</button></div>
@@ -64,7 +67,7 @@ const add=(parent,tag,text='',cls='')=>{
   const el=document.createElement(tag)
   el.textContent=text; el.className=cls; parent.append(el); return el
 }
-let jobs=[], selected=null, view=0
+let draftState=new Map(), jobs=[], selected=null, view=0
 const views=[['Tutte le offerte',()=>true],['Match ≥ 70%',j=>j.fit>=70],
   ['Con PDF',j=>Object.keys(j.docs).length],['Invii registrati',j=>j.sent],['Archiviate',j=>j.archived],
   ['Da analizzare',j=>j.group==='Da analizzare'],['Non trovate',j=>j.priority==='non trovata']]
@@ -100,6 +103,10 @@ async function poll(){
     const res=await fetch('/tasks')
     if(!res.ok)throw Error()
     const data=await res.json(), rows=data.tasks
+    draftState=new Map()
+    for(const t of [...rows].reverse()){
+      if(t.title==='Prepara bozza'&&t.id)draftState.set(String(t.id),t.state)
+    }
     const busy=rows.filter(t=>t.state.startsWith('in ')).length
     $('#state').textContent='Coda · '+busy+' attive o in attesa'+(rows.length?' · '+rows[0].title+' '+rows[0].state:'')
     $('#queue').replaceChildren()
@@ -161,6 +168,12 @@ function show(j){
   add(line,'strong',j.company);badge(line,j)
   add(detail,'h2',j.title)
   add(detail,'small',[j.category,'ID '+j.id,j.sent?'Invio registrato il '+j.sent:Object.keys(j.docs).length?'Bozza':''].filter(Boolean).join(' · '))
+  if(Object.keys(j.docs).length){
+    const state=draftState.get(String(j.id))
+    add(detail,'small','Versione dei PDF · '+(j.version||j.created||'data sconosciuta'))
+    if(state==='errore')add(detail,'p','Rigenerazione fallita. I PDF disponibili sono quelli della versione precedente.','bad')
+    if(j.stale)add(detail,'p','Profilo diverso o versione precedente senza riferimento al profilo. Rigenera prima di usare questi PDF.','warn')
+  }
   const actions=add(detail,'div','','actions')
   const commands=add(detail,'div','','actions')
   function command(action,label,cls=''){add(commands,'button',label,cls).onclick=()=>enqueue(action,j)}
