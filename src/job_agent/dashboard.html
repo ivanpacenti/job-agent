@@ -47,6 +47,7 @@ article,aside{min-height:320px;max-height:calc(100vh - 415px)}
 <main><div id="bar"><h1>Opportunità</h1><small id="cost"></small><button id="mail">Importa da Apple Mail</button></div>
 <div class="actions">
 <button class="primary" id="sync">Aggiornamento completo</button>
+<button id="recover">Recupera dal backup</button><button id="boards">Importa portali</button><button id="top">Prepara fino a 5 bozze</button>
 <button id="web">Recupera descrizioni</button><button id="all">Analizza tutte</button>
 <label>Soglia USD <input id="budget" type="number" min="0.01" max="100" step="0.01" value="1.00" style="min-width:0;width:95px"></label>
 <small>Per esecuzione in blocco. L’ultima chiamata può superare la soglia.</small></div>
@@ -65,9 +66,14 @@ const add=(parent,tag,text='',cls='')=>{
 }
 let jobs=[], selected=null, view=0
 const views=[['Tutte le offerte',()=>true],['Priorità alta',j=>j.priority==='alta'],
-  ['Con PDF',j=>Object.keys(j.docs).length],['Invii registrati',j=>j.sent],['Archiviate',j=>j.archived]]
+  ['Con PDF',j=>Object.keys(j.docs).length],['Invii registrati',j=>j.sent],['Archiviate',j=>j.archived],
+  ['Da approvare',j=>j.priority==='da approvare'],['Non trovate',j=>j.priority==='non trovata']]
 let version=-1
-const labels={sync:'Importa da Ashby e Apple Mail, cerca le descrizioni online e analizza le offerte attive senza valutazione aggiornata?',
+const labels={
+recover:'Recupera testi verificati dai backup recenti e accetta le corrispondenze ufficiali univoche? Nessuna chiamata API a pagamento.',
+boards:'Importa le offerte dai portali pubblici senza ricerca a pagamento?',
+top:'Prepara fino a 5 nuovi CV con lettera per le migliori offerte compatibili già analizzate? Nessun invio.',
+sync:'Importa dai portali e da Apple Mail, cerca le descrizioni online e analizza le offerte attive senza valutazione aggiornata?',
 web:'Avvia la ricerca web per tutte le offerte attive idonee senza descrizione?',
 all:'Analizza tutte le offerte attive con descrizione e senza valutazione aggiornata?',
 approve:'Hai verificato azienda, ruolo, sede e testo sulla fonte? Salva questa descrizione per il matching?',
@@ -77,7 +83,7 @@ fresh:'Crea una nuova versione di CV e lettera con nuove chiamate API a pagament
 submitted:'Confermi di avere già inviato questa versione? Registra solo la ricevuta locale.',
 archive:'Archivia questa offerta? Potrai ripristinarla.',restore:'Ripristina questa offerta?'}
 async function enqueue(action,j){
-  const bulk=['sync','web','all'].includes(action)
+  const bulk=['sync','web','all','top'].includes(action)
   const budget=bulk?Number($('#budget').value):undefined
   if(bulk&&(!$('#budget').checkValidity()||!budget)){alert('Inserisci una soglia tra 0,01 e 100 USD.');return}
   const costNote=bulk?'\nChiamate API a pagamento. Soglia stimata $'+budget+'. L’ultima chiamata può superarla. I filtri della pagina non si applicano.':''
@@ -112,7 +118,7 @@ async function poll(){
     if(version!==data.version){version=data.version;await load()}
   }catch{$('#state').textContent='Coda non raggiungibile'}
 }
-for(const key of ['web','all','sync'])$('#'+key).onclick=()=>enqueue(key)
+for(const key of ['web','all','sync','boards','recover','top'])$('#'+key).onclick=()=>enqueue(key)
 $('#mail').onclick=()=>enqueue('import')
 function deadline(j){
   return !j.deadline?'Scadenza N/D':j.deadline+(j.days===0?' · oggi':j.days>0?' · '+j.days+' gg':' · scaduta')
@@ -163,7 +169,7 @@ function show(j){
   if(j.reason)add(detail,'p',j.reason,'warn')
   if(j.candidate){
     const box=add(detail,'details')
-    add(box,'summary','Controlla descrizione proposta')
+    box.open=true;add(box,'summary','Controlla descrizione proposta')
     if(/^https?:\/\//i.test(j.candidate.url)){
       const link=add(box,'a','Controlla la fonte ↗')
       link.href=j.candidate.url;link.target='_blank';link.rel='noopener noreferrer'
