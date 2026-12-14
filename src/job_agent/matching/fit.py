@@ -1,4 +1,7 @@
 """Calibrate willingness to apply separately from screening risk."""
+import html
+import unicodedata
+
 RUBRIC = """
 First identify the defining responsibility and the other distinct core outcomes.
 Assess each once, grouping synonyms and alternative tools. For each direct or
@@ -25,21 +28,36 @@ direct experience in document angles. Choose band last.
 
 def calibrate(result, vacancy, evidence):
     def norm(text):
-        return ' '.join(text.casefold().split())
+        text = unicodedata.normalize('NFKC', html.unescape(text)).casefold()
+        text = text.translate(str.maketrans("’‘“”‐‑–—", "''\"\"----", "\u00ad\u200b"))
+        return ' '.join(text.split())
 
+    ad = norm(vacancy)
     anchors = []
+    rejected = []
+    kept = {'direct': [], 'transferable': []}
     for group in ('direct', 'transferable'):
         for item in result[group]:
             refs = item['sources']
             if not refs or any(ref not in evidence for ref in refs):
-                raise ValueError('Fonte assente o sconosciuta')
+                rejected.append('Fonte assente o sconosciuta')
+                continue
             quote = norm(item['quote'])
-            if not quote or quote not in norm(vacancy):
-                raise ValueError('Citazione non trovata nell’annuncio')
+            if not quote or quote not in ad:
+                rejected.append('Citazione non trovata nell’annuncio')
+                continue
+            kept[group].append(item)
             proofs = {norm(evidence[k]['text']) for k in refs
                       if evidence[k]['bullet'] and evidence[k]['kind'] in ('work','project')}
             if proofs and item['weight'] != 'supporting':
                 anchors.append((item['weight'], quote, proofs))
+    if rejected:
+        if not any(kept.values()):
+            raise ValueError('Nessun riscontro valido. '+rejected[0])
+        result.update(kept)
+        result.setdefault('questions', []).append(
+            f'Riscontri esclusi per fonti o citazioni non verificabili: {len(rejected)}. '
+            'Il punteggio del modello può risentirne.')
     bridge = any(w == 'primary' and q not in other and other not in q
                  and a - b and b - a
                  for w,q,a in anchors for _,other,b in anchors)
