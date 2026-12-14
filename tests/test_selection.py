@@ -64,3 +64,49 @@ class Selection(unittest.TestCase):
                               ev,work,[],[])
         self.assertIsNone(guide['project'])
         self.assertEqual(guide['lead'],'L7')
+
+    def test_payment_api_does_not_inherit_framework(self):
+        _,_,ev,work=cv.parse(PROFILE)
+        ev['L13']['text']='Implemented HTTP integrations for external payment services.'
+        ev['L14']['text']='Worked with Laravel on a separate project.'
+        plan=dict(bullets=[dict(text='Integrated payments with Laravel.',sources=['L13'])])
+        fixed=cv.repair_bullets(plan,ev,{'priority':{}})
+        self.assertEqual(fixed['bullets'][0]['text'],ev['L13']['text'])
+        self.assertEqual(fixed['bullets'][0]['sources'],['L13'])
+
+    def test_mobile_lead_over_web(self):
+        _,_,ev,work=cv.parse(PROFILE)
+        job=dict(title='Software Engineer (Mobile)',description='React Native, TypeScript, mobile apps')
+        focus=[dict(quote=job['description'],sources=['L11'],direct=True,weight='primary')]
+        guide=selection.brief(job,ev,work,focus,['L11'])
+        self.assertEqual(guide['lead'],'L10')
+        self.assertIsNone(guide['project'])
+        self.assertIn('Flutter',cv.fallback_summary({},ev,work,guide)['profile']['text'])
+
+    def test_role_filename_and_version(self):
+        import hashlib
+        from job_agent.web_dashboard import version_info,download_name
+        with tempfile.TemporaryDirectory() as tmp:
+            version=Path(tmp).resolve()/'Example Mobile'/'history'/'v1'
+            (version/'internal').mkdir(parents=True)
+            file=version/'current'/'Applicant_CV.pdf'
+            self.assertIn('Mobile',download_name(file))
+            docs={'a':file}
+            self.assertTrue(version_info(docs,PROFILE)['stale'])
+            (version/'internal/CV_coverage.json').write_text(json.dumps(dict(
+                profile_hash=hashlib.sha256(PROFILE.strip().encode()).hexdigest())))
+            self.assertFalse(version_info(docs,PROFILE)['stale'])
+            self.assertTrue(version_info(docs,PROFILE+'updated')['stale'])
+
+    def test_mobile_letter_retries_web_opening(self):
+        from job_agent.generation import letter
+        from unittest.mock import Mock
+        ask=Mock(side_effect=[dict(body='I like frontend ownership at Example and your web product.'),
+                              dict(body='I am applying for the mobile role at Example. I built a Flutter app.')])
+        with tempfile.TemporaryDirectory() as tmp, patch.object(letter,'ROOT',Path(tmp)), patch.object(
+                letter,'gateway',return_value=('openai','test',ask)):
+            job=dict(title='Software Engineer (Mobile)',company='Example',description='Mobile team')
+            name=letter.write_letter([],job,'## Experience\nFlutter',PROFILE,Path(tmp),fresh=True,
+                                     editorial=dict(evidence=cv.parse(PROFILE)[2]))
+            self.assertIn('mobile role',(Path(tmp)/(name+'.txt')).read_text())
+            self.assertEqual(ask.call_count,2)
