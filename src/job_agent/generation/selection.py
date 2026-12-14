@@ -13,8 +13,21 @@ def terms(text):
     return skills(text) | ({'react native'} if count else set())
 
 
+def role_family(title):
+    for family,pattern in [('mobile',r'mobile|android|ios|flutter|react native'),
+                           ('frontend',r'front[ -]?end|user interface'),
+                           ('platform',r'platform|devops|infrastructure|sre')]:
+        if re.search(r'\b(?:'+pattern+r')\b',title,re.I):
+            return family
+    return 'general'
+
+
 def brief(job, ev, work, focus, ranked):
     ad = job['description']
+    family=role_family(job['title'])
+    signals={'mobile':r'flutter|mobile|android|ios|push notifications|firebase cloud messaging',
+             'frontend':r'web application|react(?! native)|angular|frontend|typescript',
+             'platform':r'pipelines?|kubernetes|docker|cloudfront|deployment|infrastructure|ci/cd'}
     required = re.split(r'(?im)^\s*(?:nice to have|bonus|preferred qualifications)\s*:?\s*$',ad)[0]
     needed = terms(job['title']+' '+ad)
     essential = terms(required)
@@ -34,9 +47,14 @@ def brief(job, ev, work, focus, ranked):
         if (not row['bullet'] or row['kind'] not in ('work','project')
                 or row['context'] in ('theory','aspiration')):
             continue
+        bonus=0
+        if family in signals and re.search(r'\b(?:'+signals[family]+r')\b',text,re.I):
+            bonus=5
+            if family=='mobile' and re.search(r'flutter|mobile application|mobile app',text,re.I):
+                bonus+=9
         hits = terms(text) & needed
         coverage[ref] = hits
-        priority[ref] = (weights[ref] + 4*len(hits & central) + 2*len((hits-central) & essential) + .5*len(hits-essential-central)
+        priority[ref] = (bonus + weights[ref] + 4*len(hits & central) + 2*len((hits-central) & essential) + .5*len(hits-essential-central)
                          + (2/(1+ranked.index(ref)) if ref in ranked else 0))
     order = sorted(priority,key=priority.get,reverse=True)
     recent = [r for r in order if ev[r]['entry'] in work[:2] and priority[r]>0]
@@ -45,9 +63,14 @@ def brief(job, ev, work, focus, ranked):
     lead = (recent or projects or [None])[0]
     if lead and priority[lead]<2 and not weights[lead]:
         lead = None
+    if family=='mobile':
+        mobile=[r for r in recent if re.search(r'\b(?:mobile|flutter|android|ios)\b',ev[r]['text'],re.I)]
+        if mobile:
+            lead=mobile[0]
+            projects=[r for r in projects if re.search(signals[family],ev[r]['text'],re.I)]
     if projects and (not lead or priority[projects[0]] > priority[lead]+3):
         lead = projects[0]
-    return dict(lead=lead,project=projects[0] if projects else None,
+    return dict(family=family,lead=lead,project=projects[0] if projects else None,
                 priority=priority,core=sorted(central & coverage.get(lead,set())),
                 suggested=[r for r in order if priority[r]>0][:14])
 
