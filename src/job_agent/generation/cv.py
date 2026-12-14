@@ -125,7 +125,7 @@ def check(plan,ev,work,*,omit_profile=False,drop_skills=False):
     return ('' if omit_profile else audit[0]['text']),skills,chosen,audit
 
 
-def generate(cv,job,v,contact,folder):
+def generate(cv,job,v,contact,folder,*,fresh=False):
     lines,groups,ev,work=parse(cv)
     payload=dict(title=job['title'],company=job['company'],job=job['description'],evidence=ev,
                  hints=[r['label'] for r in v['requirements'] if r['esito']=='soddisfatto'])
@@ -136,7 +136,7 @@ def generate(cv,job,v,contact,folder):
     cache.mkdir(parents=True,mode=0o700,exist_ok=True)
     file=cache/(key+'.json')
     for attempt in range(2):
-        if file.exists():
+        if not fresh and file.exists():
             plan=json.loads(file.read_text())
         else:
             with httpx.Client(timeout=150,trust_env=False) as client:
@@ -145,7 +145,7 @@ def generate(cv,job,v,contact,folder):
             summary,skills,selected,audit=check(plan,ev,work)
             break
         except ValueError as exc:
-            if attempt or file.exists():
+            if attempt or (not fresh and file.exists()):
                 # Validate every remaining field again. Never publish an invalid bullet.
                 try:
                     summary,skills,selected,audit=check(plan,ev,work,drop_skills=True)

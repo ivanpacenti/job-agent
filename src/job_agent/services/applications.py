@@ -12,7 +12,7 @@ from job_agent.matching.analyzer import category,review
 
 from job_agent.generation.letter import write_letter
 from job_agent.persistence.archive import publish
-def prepare(db,ident,cv,prefs,contact,output,letter=False,refresh=False,*,schedule_draft=False):
+def prepare(db,ident,cv,prefs,contact,output,letter=False,refresh=False,*,schedule_draft=False,fresh=False):
     if not ident.isdigit():
         raise ValueError('ID non valido')
     j=db.execute('SELECT * FROM jobs WHERE id=?',(ident,)).fetchone()
@@ -36,7 +36,7 @@ def prepare(db,ident,cv,prefs,contact,output,letter=False,refresh=False,*,schedu
     if v['eligibility']=='incompatibile' or (v['logistics']=='incompatibile' and not schedule_draft):
         raise ValueError('Vincolo incompatibile. '+ ' '.join(v['flags']))
     folder=folder_for(output/".staging",j,datetime.now().astimezone())
-    md,pdf=generate(cv,j,v,contact,folder)
+    md,pdf=generate(cv,j,v,contact,folder,fresh=fresh)
     (folder/'CV.md').write_text(md)
     (folder/'CV.pdf').write_bytes(pdf)
     dossier(folder,j,v,datetime.now().astimezone())
@@ -46,7 +46,7 @@ def prepare(db,ident,cv,prefs,contact,output,letter=False,refresh=False,*,schedu
         '\n'.join('- [ ] '+item for item in items)+'\n')
 
     if letter:
-        name=write_letter(items,j,md,cv,folder)
+        name=write_letter(items,j,md,cv,folder,fresh=fresh)
         from job_agent.verification.letter import verify
         verify(folder/(name+'.txt'),cv,j['company'],j['description'])
     return publish(output,folder,dict(j),cv,v)
