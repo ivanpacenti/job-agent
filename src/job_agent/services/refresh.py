@@ -12,7 +12,62 @@ from job_agent.persistence.reviews import cached, category, profile
 from job_agent.providers.metrics import usage
 from job_agent.matching.analyzer import review
 from job_agent.ingestion.web import import_mail, search
-from job_agent.shortlist import BOARDS, discover
+from job_agent.shortlist import BOARDS, discover as ashby, scores, exclusion, danish_required
+from job_agent.ingestion.boards import collect, EXCLUDE
+from job_agent.services.recovery import recover, trusted, duplicates, import_direct
+
+
+def discover(client,boards,errors):
+    return ashby(client,{**boards,'spaak':'Spaak'}) + collect(client,errors)
+
+
+def selection(db,hidden,cv,prefs):
+    from job_agent.persistence.archive import locate
+    jobs = [dict(j) for j in db.execute("SELECT * FROM jobs WHERE fetch_status='retrieved' ORDER BY id")
+            if j['id'] not in hidden and j['title'] and j['description']]
+    for j in jobs:
+        j['existing'] = bool(locate(ROOT/'applications',j['id']))
+    jobs.sort(key=lambda j:not j['existing'])
+    skip = duplicates(jobs)
+    ready = []
+    for job in jobs:
+        if job['id'] in skip or job['existing'] or EXCLUDE.search(job['title']) or danish_required(job['description']):
+            continue
+        value = cached(db,job,cv,prefs)
+        if (not value or value['eligibility']!='compatibile' or value['priority']=='bassa'
+                or exclusion(value,False)):
+            continue
+        score,_ = scores(job,value)
+        ready.append((-score,job['id']))
+    return [ident for _,ident in sorted(ready)[:5]]
+
+
+def generate_top(db,client,hidden,cv,prefs,progress,counts,errors):
+    from job_agent.providers.metrics import batch_client
+    from job_agent.services.applications import prepare
+    ids = selection(db,hidden,cv,prefs)
+    if not ids:
+        return 'Nessuna nuova offerta idonea con valutazione aggiornata'
+    contact = json.loads((ROOT/'profile/profile.json').read_text())
+    if not cv or not all(contact.get(k) for k in ('phone','email')):
+        raise ValueError('Profilo incompleto')
+    token = batch_client.set(client)
+    try:
+        for i,ident in enumerate(ids):
+            progress('Bozze',i,len(ids))
+            try:
+                prepare(db,ident,cv,prefs,contact,ROOT/'applications',letter=True)
+                counts['bozze'] = counts.get('bozze',0)+1
+            except StopBatch as exc:
+                progress('Bozze',i,len(ids))
+                return str(exc)
+            except (ValueError,TypeError,KeyError,OSError,httpx.HTTPError) as exc:
+                errors.append(ident+' · '+type(exc).__name__)
+            progress('Bozze',i+1,len(ids))
+    finally:
+        batch_client.reset(token)
+    return 'Conclusa con errori' if errors else 'Elaborazione conclusa'
+
 
 
 class StopBatch(Exception):
@@ -100,6 +155,8 @@ def enrich(db,client,row):
     with db:
         db.execute('CREATE TABLE IF NOT EXISTS v4_search(id TEXT PRIMARY KEY, ts INTEGER, payload TEXT)')
         db.execute('INSERT OR REPLACE INTO v4_search VALUES(?,?,?)',(row['id'],int(time.time()),json.dumps(result)))
+    if trusted(row,result):
+        result['status']='verified'
     if result['status']=='verified':
         save(db,row,result,'web')
     return result['status']
@@ -113,26 +170,51 @@ def batch(action,budget,hidden,update):
         def progress(stage,done,total):
             update(dict(stage=stage,done=done,total=total,usd=round(client.spent,6),
                         elapsed=int(time.monotonic()-start),errors=errors[-5:],counts=dict(counts)))
-        if action=='sync':
-            progress('Ashby e Apple Mail',0,1)
+        if action in ('recover','sync','web','all'):
+            progress('Recupero locale',0,1)
+            counts.update({k:v for k,v in recover(db,ROOT,history(db),hidden).items() if v})
+            progress('Recupero locale',1,1)
+            if action=='recover':
+                return 'Elaborazione conclusa'
+        if action in ('sync','boards'):
+            progress('Portali aziendali',0,1)
             before = db.execute('SELECT count(*) FROM jobs').fetchone()[0]
-            direct = discover(client,BOARDS)
-            with db:
-                db.executemany("""INSERT OR IGNORE INTO jobs(id,title,company,description,source_url,source_meta,fetch_status)
-                                  VALUES(?,?,?,?,?,?,'retrieved')""",direct)
+            direct = discover(client,BOARDS,errors)
             try:
-                import_mail(db)
+                if action=='sync':
+                    import_mail(db)
             except Exception as exc:
                 errors.append('Apple Mail: '+type(exc).__name__)
+            linked = import_direct(db,direct,history(db),hidden)
+            if linked:
+                counts['collegate'] = linked
             counts['nuove'] = db.execute('SELECT count(*) FROM jobs').fetchone()[0]-before
+            progress('Portali aziendali',1,1)
+            if action=='boards':
+                return 'Conclusa con errori' if errors else 'Elaborazione conclusa'
         cv,prefs = profile()
+        if action=='top':
+            return generate_top(db,client,hidden,cv,prefs,progress,counts,errors)
         phases = ['web','all'] if action=='sync' else [action]
         for phase in phases:
             web = phase=='web'
             stage = 'Ricerca web' if web else 'Matching'
             past = history(db)
             rows = []
-            for row in db.execute('SELECT * FROM jobs ORDER BY id'):
+            jobs = [dict(r) for r in db.execute('SELECT * FROM jobs ORDER BY id')
+                    if r['id'] not in hidden and r['fetch_status']!='closed']
+            if not web:
+                jobs.sort(key=lambda j:not (j['description'] and cached(db,j,cv,prefs)))
+                skip = duplicates(jobs)
+                if skip:
+                    counts['duplicati'] = len(skip)
+                with db:
+                    db.execute('CREATE TABLE IF NOT EXISTS similar_jobs(id TEXT PRIMARY KEY,original TEXT)')
+                    db.execute('DELETE FROM similar_jobs')
+                    db.executemany('INSERT INTO similar_jobs VALUES(?,?)',skip.items())
+            for row in jobs:
+                if EXCLUDE.search(row['title'] or '') or (not web and row['id'] in skip):
+                    continue
                 if str(row['id']) in hidden:
                     continue
                 if web:
