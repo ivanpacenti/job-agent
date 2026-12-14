@@ -71,7 +71,7 @@ class Comparison(unittest.TestCase):
             folder=Path(d)
             args=([],dict(company='Example',title='Engineer',description='ERP'),'## Experience\nI integrated equipment with ERP.', 'Ivan',folder)
             bad=dict(body='At Example I integrated equipment with ERP, updating financial records.')
-            good=dict(body='I would support financial controls at Example.')
+            good=dict(body='Supporting financial controls at Example aligns with my experience in automation.')
             ask.return_value=bad
             with self.assertRaises(ValueError):
                 letter.write_letter(*args)
