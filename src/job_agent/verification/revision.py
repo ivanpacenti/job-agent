@@ -39,6 +39,13 @@ def inspect(cv, letter):
                 hit = re.search(r'\b(?:earlier|previously|formerly),?\s+(?:at|with)\s+(?:'+names+r')(?!\w)',letter,re.I)
                 if hit:
                     issues.append(('letter','credibility',f'«{hit.group()}» presenta come passato il ruolo attuale. Usa “In my current role at {company}”.'))
+    closing = re.split(r'(?<=[.!?])\s+', letter.strip())[-2:]
+    if len(closing)==2:
+        def words(sentence):
+            return set(re.findall(r'[a-z]{5,}',sentence.lower()))-{'would','could','their','these','about','where','which','value','chance','behind'}
+        first,last=map(words,closing)
+        if len(first & last)>=3 and len(first & last)>=.6*len(last):
+            issues.append(('letter','concision',f'Chiusura ripetitiva «{closing[1]}». Elimina i concetti già espressi nella frase precedente.'))
     return issues
 
 
@@ -74,3 +81,64 @@ def prefer(ask, client, full, first, second, votes):
 def restore(folder, files):
     for name,data in files.items():
         (folder/name).write_bytes(data)
+
+
+EDIT = obj(dict(section=choices(['profile','experience','skills','projects','letter']),
+                quote=STRING, action=STRING))
+GUIDANCE = """
+Use as_of as today's date. Compare dates by month. Current jobs and ongoing studies
+can span today. Expected graduation dates can be future. Never invent dates.
+Return edits only for actual actionable changes, at most three. For each edit
+quote an exact existing phrase in its section and give a specific instruction in
+Italian. Include profile edits even if the letter also needs changes. Ignore
+missing qualifications when judging writing. Check repeated ideas in the closing.
+"""
+HEADINGS = dict(profile='Profile',experience='Experience',skills='Technical Skills',
+                projects='Selected Projects')
+
+
+def sections(draft):
+    chunks = re.split(r'^## ',draft['cv'],flags=re.M)
+    blocks = {c.partition('\n')[0].strip():c.partition('\n')[2] for c in chunks}
+    return dict(letter=draft['letter'], **{k:blocks.get(v,'') for k,v in HEADINGS.items()})
+
+
+def track(previous, draft, requests, attempt):
+    """Text changes are observable. Their editorial quality needs new judgement."""
+    parts=sections(draft)
+    def norm(s):
+        return ' '.join(s.casefold().split())
+    items=[]
+    for old in previous:
+        section=old['section']
+        remains=norm(old['quote']) in norm(parts[section])
+        status='invariata' if remains else ('testo modificato' if parts[section] else 'sezione assente')
+        items.append(dict(old,status=status))
+    for req in requests:
+        quote=norm(req['quote'])
+        if not quote or not req['action'].strip() or quote not in norm(parts[req['section']]):
+            continue
+        if any(x['section']==req['section'] and norm(x['quote'])==quote for x in items):
+            continue
+        items.append(dict(req,id=f"R{attempt}-{len(items)+1}",status='richiesta'))
+    return items
+
+
+def date_issues(cv, today):
+    import calendar
+    months={m.lower():i for names in (calendar.month_name,calendar.month_abbr)
+            for i,m in enumerate(names) if i}
+    for line in sections(dict(cv=cv,letter=''))['experience'].splitlines():
+        if not line.startswith('### '):
+            continue
+        dates=line.rsplit('|',1)[-1].strip()
+        match=re.fullmatch(r'([A-Za-z]+) (\d{4})\s*(?:to|[-–])\s*(present|current|now|[A-Za-z]+ \d{4})',dates,re.I)
+        if not match or match[1].lower() not in months:
+            continue
+        start=int(match[2]),months[match[1].lower()]
+        end=match[3].lower().split()
+        if len(end)==2 and end[0] not in months:
+            continue
+        finish=(int(end[1]),months[end[0]]) if len(end)==2 else (today.year,today.month)
+        if start>finish:
+            yield ('cv','credibility',f'Intervallo di lavoro incoerente «{dates}». Controlla la fonte senza inventare date.')

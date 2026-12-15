@@ -1,7 +1,7 @@
 """Evidence-based generation and one-page fitting."""
 from job_agent.nlp import grounding
 from . import selection, composition
-from job_agent.nlp.retrieval import TECH, skills as technologies
+from job_agent.nlp.retrieval import skills as technologies
 import hashlib
 import json
 import re
@@ -162,24 +162,6 @@ def repair_bullets(plan, ev, guide):
     return dict(plan,bullets=bullets)
 
 
-def fallback_summary(plan,ev,work,guide):
-    summary=composition.summary(ev,work,guide)
-    if summary:
-        return dict(plan,profile=summary)
-    for ref in dict.fromkeys([guide['lead'], *guide['suggested'], *ev]):
-        if not ref:
-            continue
-        row=ev[ref]
-        if row['entry'] not in work[:2] or not row['bullet'] or row['context']!='work':
-            continue
-        names=re.findall(r'(?<![\w+#])(?:'+TECH+r')(?![\w+#])',row['text'],re.I)
-        names=list(dict.fromkeys(names))[:3]
-        if names:
-            stack=', '.join(names[:-1])+' and '+names[-1] if len(names)>1 else names[0]
-            return dict(plan,profile=dict(text='Experience using '+stack+'.',sources=[ref]))
-    return plan
-
-
 def generate(cv,job,v,contact,folder,*,fresh=False,editorial=None):
     lines,groups,ev,work=parse(cv)
     payload=dict(title=job['title'],company=job['company'],job=job['description'],evidence=ev,
@@ -211,6 +193,10 @@ employers even when less recent. Avoid repeating a project description. Prefer
         request=gateway('editorial')[2]
         payload['editorial']=editorial
         instruction+="""
+Use editorial.as_of as today's date. Apply editorial.edits for CV sections,
+including profile. Rewrite freely from cited facts, preserving scope and dates.
+Lead with a concrete role-specific contribution. For mobile alerts put notification
+delivery early. Show transferable web TypeScript separately if evidenced.
 Use the supplied strategy for emphasis only. Do not copy the job's wish list into
 the profile. Pick a distinctive technical example and explain the task, method
 and result where documented. Prefer natural sentences to keyword lists.
@@ -220,6 +206,7 @@ the most relevant bullet first per employer. Style and previous drafts are not e
     cache=ROOT/'data/cache/cv'
     cache.mkdir(parents=True,mode=0o700,exist_ok=True)
     file=cache/(key+'.json')
+    profile_error=None
     for attempt in range(2):
         if not fresh and file.exists():
             plan=json.loads(file.read_text())
@@ -228,24 +215,23 @@ the most relevant bullet first per employer. Style and previous drafts are not e
                 plan=request(client,instruction,SCHEMA,payload)
         try:
             validate(plan,SCHEMA)
-            plan=repair_bullets(plan,ev,guide)
-            plan=selection.enrich(plan,ev,guide)
-            plan=composition.supplement(plan,ev,work,guide)
-            if len(plan['profile']['text'].split())<24:
-                alternative=composition.summary(ev,work,guide)
-                if alternative and len(alternative['text'].split())>len(plan['profile']['text'].split()):
-                    plan=dict(plan,profile=alternative)
+            if attempt or editorial is None:
+                plan=repair_bullets(plan,ev,guide)
+            if not (editorial or {}).get('previous'):
+                plan=selection.enrich(plan,ev,guide)
+                plan=composition.supplement(plan,ev,work,guide)
             plan=complete_recent(plan,ev,required,query+' '+job['description'][:1200])
-            summary,skills,selected,audit=check(plan,ev,work)
+            summary,skills,chosen,audit=check(plan,ev,work)
             break
         except ValueError as exc:
             if attempt or (not fresh and file.exists()):
                 # Validate every remaining field again. Never publish an invalid bullet.
                 try:
-                    summary,skills,selected,audit=check(plan,ev,work,drop_skills=True)
+                    summary,skills,chosen,audit=check(plan,ev,work,drop_skills=True)
                 except ValueError as remaining:
-                    plan=fallback_summary(plan,ev,work,guide)
-                    summary,skills,selected,audit=check(plan,ev,work,drop_skills=True)
+                    # Never synthesize a generic profile. Revalidate every other claim.
+                    summary,skills,chosen,audit=check(plan,ev,work,drop_skills=True,omit_profile=True)
+                    profile_error=str(remaining)
                 break
             print('Secondo tentativo CV:',exc)
             payload['correction']=str(exc)
@@ -267,6 +253,8 @@ the most relevant bullet first per employer. Style and previous drafts are not e
         return label+(' | '+dates if dates else '')
     best=None
     for selected in selection.layouts(audit,ev,work,guide):
+        if (editorial or {}).get('previous'):
+            selected={k:sorted(items,key=chosen[k].index) for k,items in selected.items()}
         projects=[k for k in selected if groups[k]['kind']=='project']
         out=['# '+lines[0].strip().title(),' | '.join(str(x) for x in
              [lines[2].removeprefix('Professional base: ').strip(),contact.get('email'),contact.get('phone')] if x),
@@ -309,6 +297,7 @@ the most relevant bullet first per employer. Style and previous drafts are not e
     folder.mkdir(parents=True,mode=0o700,exist_ok=True)
     _,md,pdf,metrics,selected=best
     report=selection.extraction_report(pdf,md,guide)
+    report.update(profile_status="omitted" if profile_error else "validated",profile_error=profile_error)
     report.update(metrics,words=len(md.split()),summary_words=len(summary.split()),
                   bullets_by_entry={k:len(items) for k,items in selected.items()})
     report.update(profile_hash=hashlib.sha256(cv.strip().encode()).hexdigest(),family=guide['family'],lead=guide['lead'],project=guide['project'],core=guide['core'])

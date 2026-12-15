@@ -27,7 +27,8 @@ Do not invent scale, ownership, real-time work, startup experience or availabili
     if editorial is not None:
         request=gateway('editorial')[2]
         instruction=task+"""
-Write in natural, restrained English. Address the role and company directly.
+Use editorial.as_of as today's date. Apply editorial.edits for the letter.
+Avoid restating the previous paragraph in the closing. Write in natural, restrained English. Address the role and company directly.
 Name the exact role in the opening. Use a simple, specific reason to join this team.
 For mobile roles lead with the actual mobile app and its users, then relevant tests
 or notifications. Web experience is secondary. For platform roles lead with a
