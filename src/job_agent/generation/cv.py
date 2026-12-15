@@ -195,7 +195,7 @@ employers even when less recent. Avoid repeating a project description. Prefer
 8-10 bullets where supported, concise enough to keep one page. No invented outcomes."""
     request=ask
     if editorial is not None:
-        request=gateway('editorial')[2]
+        request=gateway('cv')[2]
         payload['editorial']=editorial
         instruction+="""
 Use editorial.as_of as today's date. Apply editorial.edits for CV sections,

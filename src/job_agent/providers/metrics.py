@@ -10,6 +10,10 @@ from job_agent.config import ROOT
 batch_client = ContextVar('batch_client',default=None)
 
 
+# Standard USD per million tokens, uncached input / cached input / output.
+RATES = {'gpt-5.4-mini': (.75, .075, 4.5), 'gpt-5.4': (2.5, .25, 15)}
+
+
 def usage(provider,model,body):
     if provider=='ollama':
         return dict(input=body.get('prompt_eval_count'),output=body.get('eval_count'),
@@ -18,8 +22,11 @@ def usage(provider,model,body):
     n,m=data.get('prompt_tokens'),data.get('completion_tokens')
     cached=(data.get('prompt_tokens_details') or {}).get('cached_tokens',0) or 0
     cost=None
-    if model=='gpt-5.4-mini' and n is not None and m is not None:
-        cost=round(((n-cached)*.75+cached*.075+m*4.5)/1e6,9)
+    if model in RATES and n is not None and m is not None:
+        inp,hit,out=RATES[model]
+        if model=='gpt-5.4' and n>272000:
+            inp,hit,out=inp*2,hit*2,out*1.5
+        cost=round(((n-cached)*inp+cached*hit+m*out)/1e6,9)
     return dict(input=n,output=m,cached=cached,estimated_usd=cost)
 
 

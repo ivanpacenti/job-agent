@@ -25,7 +25,7 @@ Do not invent scale, ownership, real-time work, startup experience or availabili
     payload=dict(company=j['company'],role=j['title'],ad=j['description'],cv=md[md.index('## '):])
     request=ask
     if editorial is not None:
-        request=gateway('editorial')[2]
+        request=gateway('letter')[2]
         instruction=task+"""
 Use editorial.as_of as today's date. Apply editorial.edits for the letter.
 State the pilot audience once without defensive disclaimers about public rollout.
