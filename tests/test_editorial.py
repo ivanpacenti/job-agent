@@ -137,6 +137,27 @@ class Editorial(unittest.TestCase):
         self.assertTrue(editorial.revision.inspect('',text+repeated))
         self.assertFalse(editorial.revision.inspect('',text+'I would welcome a conversation about the team.'))
 
+    def test_trailing_employer(self):
+        titles={'A':dict(kind='work',title='MedTrace Pharma A/S | Developer')}
+        evidence={'L1':dict(entry='A')}
+        texts=['Extended existing pipelines at MedTrace.', 'Built documentation automation at MedTrace Pharma A/S.',
+               'Worked at MedTrace on automation.', 'Built services at Another Company.']
+        plan=dict(bullets=[dict(text=t,sources=['L1']) for t in texts])
+        clean=editorial.revision.clean_employers(plan,evidence,titles)
+        self.assertEqual([x['text'] for x in clean['bullets']],
+                         ['Extended existing pipelines.', 'Built documentation automation.',*texts[2:]])
+        self.assertEqual(plan['bullets'][0]['text'],texts[0])
+
+    def test_repetition_is_advisory_only(self):
+        for verdict in ('pass','unsupported','revise'):
+            d=dict(verdict=verdict,target='letter',ratings={k:dict(score='95',reason='ok')
+                   for k in editorial.quality.CRITERIA},notes=[])
+            soft=editorial.revision.combine(d,dict(verdict='pass',ratings={},notes=[],target='cv'),
+                                            [('cv','concision','Duplicate employer')])
+            self.assertTrue(soft)
+            self.assertEqual(d['verdict'],verdict)
+            self.assertEqual(d['target'],'cv' if verdict=='pass' else 'both')
+
     def test_order_bias(self):
         for answers,expected in [(('A','A'),None),(('B','A'),1),(('A','B'),0)]:
             it=iter(answers)
