@@ -33,6 +33,7 @@ class Editorial(unittest.TestCase):
             self.addCleanup(target.stop)
         self.reviews=['pass']
         self.scores=[]
+        self.edits=[]
         self.asked=[]
         def ask(client,prompt,schema,data):
             self.asked.append((prompt,data))
@@ -40,13 +41,13 @@ class Editorial(unittest.TestCase):
                 result=dict(percent='64',deadline='',band='Stretch opportunity',reason='Python',direct=[
                     dict(task='API',passage='V1',weight='primary',reason='Python',sources=['L7','L8'])],transferable=[],
                     distance='adjacent',screening='OK',gaps=[],questions=[],cv_angle='Backend',letter_angle='Testing')
-            elif prompt==editorial.revision.STYLE:
+            elif prompt==editorial.revision_prompt:
                 result=dict(ratings={k:dict(score='90',reason='ok') for k in ('writing','concision')},
-                            verdict='pass',target='both',notes=[])
+                            verdict='pass',target='both',edits=self.edits.pop(0) if self.edits else [],notes=[])
             elif prompt==editorial.EDITOR:
                 value=self.scores.pop(0) if self.scores else 90
                 ratings={k:dict(score=str(value),reason='Test') for k in editorial.quality.CRITERIA}
-                result=dict(ratings=ratings,verdict=self.reviews.pop(0),target='letter',notes=['Check scope '*30+'final phrase'])
+                result=dict(ratings=ratings,edits=[],verdict=self.reviews.pop(0),target='letter',notes=['Check scope '*30+'final phrase'])
             elif 'body' in schema['properties']:
                 result=dict(body='I am applying to Example. I automated testing using Playwright.')
             else:
@@ -70,9 +71,43 @@ class Editorial(unittest.TestCase):
         self.assertEqual(q['chosen'],3)
         self.assertEqual(q['stop'],'Obiettivo raggiunto')
         for prompt,data in self.asked:
-            if prompt in (editorial.EDITOR, editorial.revision.STYLE):
+            if prompt in (editorial.EDITOR, editorial.revision_prompt):
                 self.assertFalse({'previous','corrections','score'} & data.keys())
         self.assertTrue(any('corrections' in data.get('editorial',{}) for _,data in self.asked))
+
+    def test_profile_revision_routed_even_on_pass(self):
+        self.reviews=['pass']*3
+        self.edits=[[dict(section='profile',quote='Developed Python services.',action='Specify the task')]]
+        editorial.write(None,self.root,JOB,PROFILE,'',{},V,self.plan(),'simple')
+        q=json.loads((self.root/'Quality.json').read_text())
+        self.assertEqual(q['edits'][1][0]['status'],'invariata')
+        self.assertEqual(len(q['attempts']),3)
+        self.assertIn('manuale',q['label'])
+        self.assertTrue(any(data.get('editorial',{}).get('edits') and 'ad' not in data
+                            for _,data in self.asked))
+        for prompt,data in self.asked:
+            self.assertEqual(data.get('as_of') or data['editorial']['as_of'],editorial.date.today().isoformat())
+
+    def test_tracking_separates_sections(self):
+        draft=dict(cv='## Profile\nA short profile\n## Experience\nA short profile',letter='Thank you')
+        edits=[dict(section='profile',quote=q,action='Rewrite') for q in ('A short profile','absent')]
+        first=editorial.revision.track([],draft,edits,1)
+        self.assertEqual(len(first),1)
+        draft['cv']=draft['cv'].replace('A short profile','A new summary',1)
+        second=editorial.revision.track(first,draft,[],2)
+        self.assertEqual(second[0]['status'],'testo modificato')
+        self.assertEqual(first[0]['status'],'richiesta')
+        self.assertEqual(first[0]['id'],second[0]['id'])
+
+    def test_date_boundaries(self):
+        today=editorial.date(2026,12,15)
+        def issues(dates):
+            cv='## Experience\n### A | Developer | '+dates+'\n## Education\nExpected December 2027'
+            return list(editorial.revision.date_issues(cv,today))
+        self.assertFalse(issues('October 2025 - Present'))
+        self.assertFalse(issues('Sep 2026 to Dec 2026'))
+        self.assertTrue(issues('January 2027 - Present'))
+        self.assertTrue(issues('October 2025 - September 2025'))
 
     def test_keep_best(self):
         self.reviews=['pass','pass']
@@ -95,6 +130,12 @@ class Editorial(unittest.TestCase):
         editorial.revision.combine(d,dict(ratings={},notes=[],target='cv',verdict='pass'),issues)
         self.assertEqual(d['target'],'both')
         self.assertNotEqual(d['verdict'],'pass')
+
+    def test_repeated_closing(self):
+        text = "My experience fits where reproducible releases and reliability matter. "
+        repeated = "I would value the chance to work on reproducible releases, reliability and the infrastructure behind Pandektes."
+        self.assertTrue(editorial.revision.inspect('',text+repeated))
+        self.assertFalse(editorial.revision.inspect('',text+'I would welcome a conversation about the team.'))
 
     def test_order_bias(self):
         for answers,expected in [(('A','A'),None),(('B','A'),1),(('A','B'),0)]:

@@ -81,7 +81,7 @@ class Selection(unittest.TestCase):
         guide=selection.brief(job,ev,work,focus,['L11'])
         self.assertEqual(guide['lead'],'L10')
         self.assertIsNone(guide['project'])
-        self.assertIn('Flutter',cv.fallback_summary({},ev,work,guide)['profile']['text'])
+        self.assertIn('Flutter',ev[guide['lead']]['text'])
 
     def test_role_filename_and_version(self):
         import hashlib
@@ -120,7 +120,7 @@ class Selection(unittest.TestCase):
         def item(fragment,text=None):
             k=next(k for k,v in ev.items() if fragment in v['text'])
             return dict(text=text or ev[k]['text'],sources=[k])
-        plan=dict(profile=item('Flutter','Experience using Flutter.'),
+        plan=dict(profile=item('Flutter','Built a mobile application with Flutter.'),
                   bullets=[item('automation solutions'),item('Flutter')],
                   skills=[item(t,t) for t in ('Flutter','Python','Docker','Playwright','GitHub Actions')])
         job=dict(title='Mobile engineer',company='Example',description='Flutter and automated testing')
@@ -130,7 +130,8 @@ class Selection(unittest.TestCase):
             report=json.loads((Path(tmp)/'CV_coverage.json').read_text())
         self.assertNotIn('automation solutions used by',md)
         self.assertGreaterEqual(report['bullets_by_entry']['L5'],2)
-        self.assertGreater(report['summary_words'],10)
+        self.assertIn('## Profile\n\nBuilt a mobile application with Flutter.\n',md)
+        self.assertEqual(report['profile_status'],'validated')
         self.assertGreater(report['utilization'],0)
         self.assertLessEqual(report['utilization'],1)
         self.assertEqual(report['pages'],1)

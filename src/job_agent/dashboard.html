@@ -201,6 +201,12 @@ function show(j){
     add(detail,'small','Tentativi · '+q.attempts.join(' → ')+' · Estrazione PDF verificata localmente. Nessuna certificazione ATS.')
     if(q.chosen){
       add(detail,'p','Versione scelta '+q.chosen+' · '+q.stop+' · '+q.elapsed+' s · '+q.calls+' chiamate · '+(q.usd==null?'Costo N/D':'$'+q.usd.toFixed(4)+' stimati')+' (escluso matching)')
+      if(q.edits?.some(row=>row.length)){
+        panel('Correzioni per tentativo',q.edits.map((row,i)=>
+          'Tentativo '+(i+1)+(q.chosen===i+1?' (scelto)':'')+'\n'+row.map(e=>
+          e.id+' · '+e.section+' · '+e.status+'\n«'+e.quote+'» '+e.action).join('\n')).join('\n\n')+
+          '\n\nUna modifica del testo richiede una nuova valutazione del contenuto.')
+      }
       panel('Storico revisioni',q.feedback.map((notes,i)=>'Tentativo '+(i+1)+' · '+q.attempts[i]+'/100\n'+notes.join('\n')).concat(q.votes.map(v=>v.reason)).join('\n\n'))
     }
     panel('Punteggi e suggerimenti',q.metrics.map(m=>m.label+' · '+m.score+'/100 (peso '+m.weight+'%)\n'+m.reason).concat(q.notes).join('\n\n'))

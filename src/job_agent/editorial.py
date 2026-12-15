@@ -54,7 +54,8 @@ only once. Report reasons, screening, questions and gaps in Italian.
 """
 
 
-STRATEGY = ORIGINAL_STRATEGY + "Preserve pilot scope throughout, including screening and summary."
+PILOT_STRATEGY = ORIGINAL_STRATEGY + "Preserve pilot scope throughout, including screening and summary."
+STRATEGY = PILOT_STRATEGY + " Use as_of for today and respect ongoing roles and expected graduation."
 
 
 class ReviewFailure(ValueError):
@@ -81,8 +82,9 @@ def passages(description):
     return {f'V{i}': part for i,part in enumerate(parts,1)}
 
 
+revision_prompt = revision.STYLE + revision.GUIDANCE
 STYLE_SCHEMA = obj(dict(ratings=obj(dict(writing=quality.RATING,concision=quality.RATING)),
-                        verdict=choices(['pass','revise']),target=choices(['cv','letter','both']),notes=array(STRING)))
+                        verdict=choices(['pass','revise']),target=choices(['cv','letter','both']),notes=array(STRING),edits=array(revision.EDIT)))
 EDITOR = """Check chronology against current roles, including temporal adverbs in the letter.
 Missing job qualifications never lower credibility. Quote a concrete contradiction
 before requesting factual corrections. Review the actual draft as a technical recruiter and fact checker. Inputs are
@@ -100,8 +102,8 @@ Only block for substantive issues. Pass with notes for minor stylistic suggestio
 Use target letter if the CV can stay unchanged, cv for CV only, both if necessary.
 For any rejection, quote the exact offending text first in notes, explain in Italian
 and supply a minimal supported correction. Distinguish pilot from public launch.
-A fact supported by evidence but omitted from the CV is not a contradiction.""" + quality.RUBRIC
-REVIEW = obj(dict(ratings=quality.RATINGS,verdict=choices(['pass','revise','unsupported']),target=choices(['cv','letter','both']),notes=array(STRING)))
+A fact supported by evidence but omitted from the CV is not a contradiction.""" + quality.RUBRIC + revision.GUIDANCE
+REVIEW = obj(dict(ratings=quality.RATINGS,verdict=choices(['pass','revise','unsupported']),target=choices(['cv','letter','both']),notes=array(STRING),edits=array(revision.EDIT)))
 
 
 def preferences():
@@ -123,7 +125,7 @@ def feedback(note):
 
 
 def source(job,profile,prefs,style):
-    return dict(company=job['company'],title=job['title'],vacancy=job['description'],
+    return dict(as_of=date.today().isoformat(),company=job['company'],title=job['title'],vacancy=job['description'],
                 evidence=cv.parse(profile)[2],preferences=prefs,style=style)
 
 
@@ -135,7 +137,7 @@ def location(job,profile,prefs,style,strategy=STRATEGY):
 
 
 def saved(job,profile,prefs,style):
-    for strategy in (STRATEGY,ORIGINAL_STRATEGY,INDEXED_STRATEGY,PREVIOUS_STRATEGY):
+    for strategy in (STRATEGY,PILOT_STRATEGY,ORIGINAL_STRATEGY,INDEXED_STRATEGY,PREVIOUS_STRATEGY):
         path = location(job,profile,prefs,style,strategy)
         if path and path.is_file():
             return json.loads(path.read_text())
@@ -185,7 +187,7 @@ def write(client,folder,job,profile,prefs,contact,v,strategy,style):
     # spans and candidate evidence references for prioritization.
     focus = [dict(quote=x['quote'],sources=x['sources'],weight=x.get('weight','core'),direct=group=='direct')
              for group in ('direct','transferable') for x in strategy.get(group,[])]
-    context = dict(strategy=dict(focus=focus),style=style + """
+    context = dict(as_of=full["as_of"],strategy=dict(focus=focus),style=style + """
 Do not repeat employer names within their own bullets. Respect current role dates.
 Lead with specific relevant work. Apply corrections to previous text using only evidence.""",
                    scope="Preserve pilot, staging, local and academic scope. Only claim production when explicit.")
@@ -207,6 +209,7 @@ def _revise(client,folder,job,profile,contact,v,strategy,full,context,settings,c
     editor = gateway('copy_editor' if SETTINGS.get('copy_editor') else 'editorial')
     reviews,history,valid,votes = [],[],[],[]
     rewrite_cv = rewrite_letter = True
+    edits=[]
     stop = 'Limite tentativi'
     try:
         for attempt in range(attempts):
@@ -221,28 +224,39 @@ def _revise(client,folder,job,profile,contact,v,strategy,full,context,settings,c
             draft = dict(cv=md[md.index('## '):],letter=body.rsplit('Kind regards,',1)[0])
             checks = quality.pdf_checks(folder,name,body)
             issues = revision.inspect(**draft)
+            issues.extend(revision.date_issues(draft['cv'],date.fromisoformat(full['as_of'])))
+            coverage=json.loads((folder/'CV_coverage.json').read_text())
+            if coverage.get('profile_status')=='omitted':
+                issues.append(('cv','writing','Riscrivi il profilo con prove valide. '+coverage['profile_error']))
             decision = recruiter[2](client,EDITOR,REVIEW,dict(full,**draft))
-            style = editor[2](client,revision.STYLE,STYLE_SCHEMA,dict(vacancy=full['vacancy'],**draft))
+            style = editor[2](client,revision_prompt,STYLE_SCHEMA,dict(as_of=full['as_of'],vacancy=full['vacancy'],**draft))
             revision.combine(decision,style,issues)
+            edits=revision.track(edits,draft,decision['edits']+style['edits'],attempt+1)
+            pending=[e for e in edits if e['status']!='testo modificato']
+            if pending:
+                targets={'letter' if e['section']=='letter' else 'cv' for e in pending}
+                if decision['verdict']!='pass' or int(decision['ratings']['credibility']['score'])<90:
+                    targets.add(decision['target'])
+                decision['target']=next(iter(targets)) if len(targets)==1 else 'both'
             result=quality.evaluate(decision,checks)
             history.append(result)
-            reviews.append(dict(decision,quality=result,local=issues,copy_editor=style))
+            reviews.append(dict(decision,quality=result,tracked=edits,local=issues,copy_editor=style))
             score=result['score']
             credible=int(decision['ratings']['credibility']['score'])>=90
             if not result['blocked'] and score>=80:
                 files={key:(folder/key).read_bytes() for key in ('CV.md','CV.pdf','Evidence.json',
                        'CV_coverage.json',name+'.txt',name+'.pdf')}
-                valid.append((attempt,files,draft,score>=90 and credible))
+                valid.append((attempt,files,draft,score>=90 and credible and not pending))
                 if valid[-1][-1]:
                     stop='Obiettivo raggiunto'
                     break
-            if attempt and score<=history[-2]['score'] and (not history[-2]['blocked'] or result['blocked']):
+            if attempt and not pending and score<=history[-2]['score'] and (not history[-2]['blocked'] or result['blocked']):
                 stop='Nessun miglioramento'
                 break
             rewrite_cv = result['target'] != 'letter'
             rewrite_letter = result['target'] != 'cv'
             corrections = [*decision['notes'],*(m['reason'] for m in result['metrics'] if m['score']<90)]
-            context = dict(context,previous=draft,corrections=corrections)
+            context = dict(context,edits=pending,previous=draft,corrections=corrections)
         valid.sort(key=lambda t:(t[3], history[t[0]]['score']),reverse=True)
         if (settings.get('pairwise',True) and len(valid)>1 and valid[0][3]==valid[1][3]
                 and valid[0][2]!=valid[1][2]):
@@ -261,7 +275,7 @@ def _revise(client,folder,job,profile,contact,v,strategy,full,context,settings,c
     quality.save(folder,history,selected,chosen=selected+1,stop=stop,
                  elapsed=round(perf_counter()-started,2),calls=calls['count'],
                  usd=None if calls['unknown'] else round(calls['spent'],6),
-                 feedback=[r['notes'] for r in reviews],votes=votes)
+                 edits=[r['tracked'] for r in reviews],feedback=[r['notes'] for r in reviews],votes=votes)
     report=dict(strategy=strategy,reviews=reviews,chosen=selected+1,votes=votes,
                 recruiter=recruiter[:2],copy_editor=editor[:2])
     (folder/'Editorial.json').write_text(json.dumps(report,indent=2))
