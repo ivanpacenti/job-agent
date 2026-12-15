@@ -35,6 +35,8 @@ class Editorial(unittest.TestCase):
         self.scores=[]
         self.edits=[]
         self.changes=[]
+        self.bad_profile=False
+        self.bad_repair=False
         self.asked=[]
         def ask(client,prompt,schema,data):
             self.asked.append((prompt,data))
@@ -47,6 +49,8 @@ class Editorial(unittest.TestCase):
                             verdict='pass',target='both',edits=self.edits.pop(0) if self.edits else [],notes=[])
             elif prompt==editorial.targeted.PROMPT:
                 result=dict(changes=self.changes)
+            elif prompt==editorial.cv.PROFILE_REPAIR:
+                result=dict(text='Built production services.' if self.bad_repair else 'Developed Python services.',sources=['L7'])
             elif prompt==editorial.EDITOR:
                 value=self.scores.pop(0) if self.scores else 90
                 ratings={k:dict(score=str(value),reason='Test') for k in editorial.quality.CRITERIA}
@@ -56,6 +60,8 @@ class Editorial(unittest.TestCase):
             else:
                 claim=dict(text='Developed Python services.',sources=['L7'])
                 result=dict(profile=claim,skills=[dict(text='Python',sources=['L7'])],bullets=[claim])
+                if self.bad_profile:
+                    result['profile']=dict(text='Built production services.',sources=['L7'])
             validate(result,schema)
             return result
         for mod in (editorial,editorial.cv,editorial.letter):
@@ -162,6 +168,27 @@ class Editorial(unittest.TestCase):
 
     def test_ambiguous_quote(self):
         self.assertIsNone(editorial.targeted.locate('Repeated. Repeated.', 'letter', 'Repeated.'))
+
+    def test_profile_only_repair(self):
+        self.bad_profile=True
+        md,_=editorial.write(None,self.root,JOB,PROFILE,'',{},V,self.plan(),'simple')
+        self.assertIn('## Profile',md)
+        self.assertNotIn('production',md)
+        self.assertEqual(sum(p==editorial.cv.PROFILE_REPAIR for p,d in self.asked),1)
+        self.assertEqual(sum('required_employers' in d for p,d in self.asked),1)
+
+    def test_missing_profile_manual_only(self):
+        self.bad_profile=self.bad_repair=True
+        self.reviews=['pass']*3
+        md,_=editorial.write(None,self.root,JOB,PROFILE,'',{},V,self.plan(),'simple')
+        self.assertNotIn('## Profile',md)
+        self.assertNotIn('production',md)
+        report=json.loads((self.root/'Quality.json').read_text())
+        self.assertTrue(report['profile_omitted'])
+        self.assertIn('manuale',report['label'])
+        self.reviews=['unsupported']*3
+        with self.assertRaises(editorial.ReviewFailure):
+            editorial.write(None,self.root,JOB,PROFILE,'',{},V,self.plan(),'simple')
 
     def test_keep_best(self):
         self.reviews=['pass','pass']

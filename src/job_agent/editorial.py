@@ -215,7 +215,7 @@ def _revise(client,folder,job,profile,contact,v,strategy,full,context,settings,c
         for attempt in range(attempts):
             applied=[]
             mode='Prima bozza' if not attempt else 'Rigenerazione'
-            if attempt and context['edits'] and not issues and decision['verdict']!='unsupported':
+            if attempt and not omitted and context['edits'] and not issues and decision['verdict']!='unsupported':
                 original={p.name:p.read_bytes() for p in folder.iterdir() if p.is_file()}
                 try:
                     content=body.removeprefix('Dear Hiring Team,\n\n').rsplit('Kind regards,',1)[0].strip()
@@ -248,8 +248,9 @@ def _revise(client,folder,job,profile,contact,v,strategy,full,context,settings,c
             issues = revision.inspect(**draft)
             issues.extend(revision.date_issues(draft['cv'],date.fromisoformat(full['as_of'])))
             coverage=json.loads((folder/'CV_coverage.json').read_text())
-            if coverage.get('profile_status')=='omitted':
-                issues.append(('cv','writing','Riscrivi il profilo con prove valide. '+coverage['profile_error']))
+            omitted=coverage.get('profile_status')=='omitted'
+            if coverage.get('profile_retried') and rewrite_cv:
+                mode+=' + revisione profilo'
             decision = recruiter[2](client,EDITOR,REVIEW,dict(full,**draft))
             style = editor[2](client,revision_prompt,STYLE_SCHEMA,dict(as_of=full['as_of'],vacancy=full['vacancy'],**draft))
             soft=revision.combine(decision,style,issues)
@@ -260,7 +261,13 @@ def _revise(client,folder,job,profile,contact,v,strategy,full,context,settings,c
                 if soft or decision['verdict']!='pass' or int(decision['ratings']['credibility']['score'])<90:
                     targets.add(decision['target'])
                 decision['target']=next(iter(targets)) if len(targets)==1 else 'both'
+            if omitted:
+                # The rejected claim has already been removed from the reviewed text.
+                decision['notes'].insert(0,'Profilo omesso. Riscrivilo usando solo le attività documentate.')
+                decision['target']='cv' if decision['target']=='cv' else 'both'
+                soft=True
             result=quality.evaluate(decision,checks)
+            result['profile_omitted']=omitted
             history.append(result)
             reviews.append(dict(decision,quality=result,mode=mode,applied=applied,tracked=edits,local=issues,copy_editor=style))
             score=result['score']
@@ -279,8 +286,9 @@ def _revise(client,folder,job,profile,contact,v,strategy,full,context,settings,c
             rewrite_letter = result['target'] != 'cv'
             corrections = [*decision['notes'],*(m['reason'] for m in result['metrics'] if m['score']<90)]
             context = dict(context,edits=pending,previous=draft,corrections=corrections)
-        valid.sort(key=lambda t:(t[3], history[t[0]]['score']),reverse=True)
+        valid.sort(key=lambda t:(t[3],not history[t[0]]['profile_omitted'],history[t[0]]['score']),reverse=True)
         if (settings.get('pairwise',True) and len(valid)>1 and valid[0][3]==valid[1][3]
+                and not any(history[t[0]]['profile_omitted'] for t in valid[:2])
                 and valid[0][2]!=valid[1][2]):
             if revision.prefer(recruiter[2],client,full,valid[0][2],valid[1][2],votes)==1:
                 valid[0],valid[1]=valid[1],valid[0]
@@ -288,11 +296,13 @@ def _revise(client,folder,job,profile,contact,v,strategy,full,context,settings,c
         if not valid:
             raise
         stop=str(exc) if isinstance(exc,DraftBudgetExceeded) else f'Revisione interrotta ({type(exc).__name__})'
-        valid.sort(key=lambda t:(t[3],history[t[0]]['score']),reverse=True)
+        valid.sort(key=lambda t:(t[3],not history[t[0]]['profile_omitted'],history[t[0]]['score']),reverse=True)
     selected=valid[0][0] if valid else len(history)-1
     if valid:
         revision.restore(folder,valid[0][1])
-        if not valid[0][3]:
+        if history[selected]['profile_omitted']:
+            history[selected]['label']='Profilo omesso per mancanza di riscontri, verifica manuale'
+        elif not valid[0][3]:
             history[selected]['label']='Obiettivo non raggiunto, verifica manuale'
     quality.save(folder,history,selected,chosen=selected+1,stop=stop,
                  elapsed=round(perf_counter()-started,2),calls=calls['count'],
