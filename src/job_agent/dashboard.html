@@ -194,6 +194,13 @@ function show(j){
   if(/^https?:\/\//i.test(j.url)){
     const a=add(actions,'a','Apri annuncio ↗');a.href=j.url;a.target='_blank';a.rel='noopener noreferrer'
   }
+  if(pdf&&j.quality){
+    const q=j.quality
+    add(detail,'h3','Qualità dei documenti · '+q.score+'/100')
+    add(detail,'p',j.stale?'Valutazione della versione precedente':q.label)
+    add(detail,'small','Tentativi · '+q.attempts.join(' → ')+' · Estrazione PDF verificata localmente. Nessuna certificazione ATS.')
+    panel('Punteggi e suggerimenti',q.metrics.map(m=>m.label+' · '+m.score+'/100 (peso '+m.weight+'%)\n'+m.reason).concat(q.notes).join('\n\n'))
+  }else if(pdf)add(detail,'small','Qualità non valutata per questa versione.')
   if(j.v7){
     const v=j.v7
     add(detail,'h3','Compatibilità con il ruolo · '+v.match+'%')
