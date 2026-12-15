@@ -201,6 +201,9 @@ function show(j){
     add(detail,'small','Tentativi · '+q.attempts.join(' → ')+' · Estrazione PDF verificata localmente. Nessuna certificazione ATS.')
     if(q.chosen){
       add(detail,'p','Versione scelta '+q.chosen+' · '+q.stop+' · '+q.elapsed+' s · '+q.calls+' chiamate · '+(q.usd==null?'Costo N/D':'$'+q.usd.toFixed(4)+' stimati')+' (escluso matching)')
+      if(q.methods)panel('Metodo di revisione',q.methods.map((m,i)=>
+        'Tentativo '+(i+1)+' · '+m.mode+(m.applied.length?' · '+m.applied.join(', '):'')+
+        (m.blocked?' · escluso dai revisori':q.attempts[i]<80?' · sotto soglia':q.chosen===i+1?' · scelto':' · idoneo')).join('\n'))
       if(q.edits?.some(row=>row.length)){
         panel('Correzioni per tentativo',q.edits.map((row,i)=>
           'Tentativo '+(i+1)+(q.chosen===i+1?' (scelto)':'')+'\n'+row.map(e=>

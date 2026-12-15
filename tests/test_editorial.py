@@ -34,6 +34,7 @@ class Editorial(unittest.TestCase):
         self.reviews=['pass']
         self.scores=[]
         self.edits=[]
+        self.changes=[]
         self.asked=[]
         def ask(client,prompt,schema,data):
             self.asked.append((prompt,data))
@@ -44,6 +45,8 @@ class Editorial(unittest.TestCase):
             elif prompt==editorial.revision_prompt:
                 result=dict(ratings={k:dict(score='90',reason='ok') for k in ('writing','concision')},
                             verdict='pass',target='both',edits=self.edits.pop(0) if self.edits else [],notes=[])
+            elif prompt==editorial.targeted.PROMPT:
+                result=dict(changes=self.changes)
             elif prompt==editorial.EDITOR:
                 value=self.scores.pop(0) if self.scores else 90
                 ratings={k:dict(score=str(value),reason='Test') for k in editorial.quality.CRITERIA}
@@ -108,6 +111,57 @@ class Editorial(unittest.TestCase):
         self.assertFalse(issues('Sep 2026 to Dec 2026'))
         self.assertTrue(issues('January 2027 - Present'))
         self.assertTrue(issues('October 2025 - September 2025'))
+
+    def test_targeted_experience_only(self):
+        self.reviews=['pass']*2
+        self.edits=[[dict(section='experience',quote='Developed Python services.',action='Mention testing')]]
+        self.changes=[dict(id='R1-1',replacement='Developed Python services and automated testing.',sources=['L7','L8'])]
+        md,name=editorial.write(None,self.root,JOB,PROFILE,'',{},V,self.plan(),'simple')
+        self.assertIn('## Profile\n\nDeveloped Python services.',md)
+        self.assertIn('- Developed Python services and automated testing.',md)
+        report=json.loads((self.root/'Quality.json').read_text())
+        self.assertEqual(report['methods'][1]['applied'],['R1-1'])
+        self.assertEqual(report['chosen'],2)
+        self.assertEqual(sum('ad' in data for _,data in self.asked),1)
+        audit=json.loads((self.root/'Evidence.json').read_text())
+        self.assertTrue(any(set(a['evidence'])=={'L7','L8'} for a in audit))
+
+    def test_targeted_letter_only(self):
+        self.reviews=['pass']*2
+        self.edits=[[dict(section='letter',quote='I am applying to Example.',action='Specify the role')]]
+        self.changes=[dict(id='R1-1',replacement='I am applying to Example as a developer.',sources=[])]
+        md,name=editorial.write(None,self.root,JOB,PROFILE,'',{},V,self.plan(),'simple')
+        body=(self.root/(name+'.txt')).read_text()
+        self.assertIn('as a developer. I automated testing using Playwright.',body)
+        self.assertEqual(body.count('Kind regards,'),1)
+        self.assertEqual(body.count('Dear Hiring Team,'),1)
+        self.assertEqual(sum('ad' in data for _,data in self.asked),1)
+
+    def test_wrong_employer_and_isa(self):
+        quote='Built the ISA tax application using React.'
+        edit=dict(id='R1',section='experience',quote=quote,action='Show the user feature')
+        ev={k:dict(entry=owner,context='work',kind='work',bullet=True,text=t)
+            for k,owner,t in [('L1','A',quote),('L2','A','Users could save and resume tax forms.'),
+                              ('L3','B','Automated documentation.')]}
+        (self.root/'Evidence.json').write_text(json.dumps([dict(kind='bullets',text=quote,
+                                                               evidence={'L1':quote})]))
+        md='# Name\n## Experience\n### Company\n- '+quote+'\n- Unrelated bullet.\n'
+        full=dict(title='Frontend',company='Example',as_of='2026-12-15',vacancy='React',evidence=ev)
+        replacement='Built ISA in React so users could save and resume tax forms.'
+        def ask(client,prompt,schema,data):
+            self.assertNotIn('L3',data['evidence'])
+            return dict(changes=[dict(id='R1',replacement=replacement,sources=sources)])
+        sources=['L1','L3']
+        with self.assertRaises(ValueError):
+            editorial.targeted.apply(None,ask,self.root,md,'',full,[edit])
+        sources=['L1','L2']
+        with patch.object(editorial.targeted,'render'):
+            revised,_,ids=editorial.targeted.apply(None,ask,self.root,md,'',full,[edit])
+        self.assertEqual(revised,md.replace(quote,replacement))
+        self.assertEqual(ids,['R1'])
+
+    def test_ambiguous_quote(self):
+        self.assertIsNone(editorial.targeted.locate('Repeated. Repeated.', 'letter', 'Repeated.'))
 
     def test_keep_best(self):
         self.reviews=['pass','pass']

@@ -13,7 +13,7 @@ from .providers.metrics import draft_calls, DraftBudgetExceeded
 from .verification import revision
 from .verification import quality
 from .matching.fit import RUBRIC, calibrate
-from .generation import cv, letter
+from .generation import cv, letter, targeted
 from .providers.gateway import gateway
 from .providers.schema import STRING, array, choices, obj
 
@@ -213,6 +213,28 @@ def _revise(client,folder,job,profile,contact,v,strategy,full,context,settings,c
     stop = 'Limite tentativi'
     try:
         for attempt in range(attempts):
+            applied=[]
+            mode='Prima bozza' if not attempt else 'Rigenerazione'
+            if attempt and context['edits'] and not issues and decision['verdict']!='unsupported':
+                original={p.name:p.read_bytes() for p in folder.iterdir() if p.is_file()}
+                try:
+                    content=body.removeprefix('Dear Hiring Team,\n\n').rsplit('Kind regards,',1)[0].strip()
+                    revised,new_content,applied=targeted.apply(
+                        client,gateway('editorial')[2],folder,md,content,full,context['edits'])
+                    if new_content!=content:
+                        letter.write_letter(v.get('checklist',[]),job,revised,profile,folder,fresh=True,
+                                            editorial=dict(context,evidence=full['evidence']),revised_body=new_content)
+                    md=revised
+                except DraftBudgetExceeded:
+                    raise
+                except (ValueError,OverflowError):
+                    revision.restore(folder,original)
+                    applied=[]
+                if applied:
+                    rewrite_cv=rewrite_letter=False
+                    mode='Modifica mirata'
+                else:
+                    mode='Rigenerazione dopo modifica non applicabile'
             if rewrite_cv:
                 md,pdf = cv.generate(profile,job,v,contact,folder,fresh=True,editorial=context)
                 (folder/'CV.md').write_text(md)
@@ -240,7 +262,7 @@ def _revise(client,folder,job,profile,contact,v,strategy,full,context,settings,c
                 decision['target']=next(iter(targets)) if len(targets)==1 else 'both'
             result=quality.evaluate(decision,checks)
             history.append(result)
-            reviews.append(dict(decision,quality=result,tracked=edits,local=issues,copy_editor=style))
+            reviews.append(dict(decision,quality=result,mode=mode,applied=applied,tracked=edits,local=issues,copy_editor=style))
             score=result['score']
             credible=int(decision['ratings']['credibility']['score'])>=90
             if not result['blocked'] and score>=80:
@@ -275,6 +297,7 @@ def _revise(client,folder,job,profile,contact,v,strategy,full,context,settings,c
     quality.save(folder,history,selected,chosen=selected+1,stop=stop,
                  elapsed=round(perf_counter()-started,2),calls=calls['count'],
                  usd=None if calls['unknown'] else round(calls['spent'],6),
+                 methods=[dict(mode=r['mode'],applied=r['applied'],blocked=r['quality']['blocked']) for r in reviews],
                  edits=[r['tracked'] for r in reviews],feedback=[r['notes'] for r in reviews],votes=votes)
     report=dict(strategy=strategy,reviews=reviews,chosen=selected+1,votes=votes,
                 recruiter=recruiter[:2],copy_editor=editor[:2])
