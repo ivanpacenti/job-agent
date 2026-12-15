@@ -46,6 +46,17 @@ class RefreshTests(unittest.TestCase):
         with closing(database.connect()) as db:
             self.assertEqual(db.execute('SELECT id FROM jobs').fetchone()[0],'1')
 
+    def test_full_model_budget(self):
+        def answer(request):
+            return httpx.Response(200,json=dict(usage=dict(prompt_tokens=1000,completion_tokens=500,
+                prompt_tokens_details=dict(cached_tokens=200))))
+        with refresh.BudgetClient(.009,transport=httpx.MockTransport(answer)) as client:
+            url='https://api.openai.com/v1/chat/completions'
+            client.post(url,json=dict(model='gpt-5.4'))
+            self.assertAlmostEqual(client.spent,.00955)
+            with self.assertRaises(refresh.StopBatch):
+                client.post(url,json=dict(model='gpt-5.4'))
+
     def test_threshold(self):
         def answer(request):
             return httpx.Response(200,json=dict(usage=dict(prompt_tokens=100,completion_tokens=3000)))

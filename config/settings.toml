@@ -3,7 +3,12 @@
 [extraction]
 [matching]
 [cv]
+provider = "openai"
+model = "gpt-5.4"
+
 [letter]
+provider = "openai"
+model = "gpt-5.4"
 
 [nlp]
 threshold = 0.16

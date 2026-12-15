@@ -12,7 +12,7 @@ from job_agent.config import ROOT
 from job_agent.persistence.database import connect
 from job_agent.persistence.jobs import save
 from job_agent.persistence.reviews import cached, profile
-from job_agent.providers.metrics import usage
+from job_agent.providers.metrics import RATES, usage
 from job_agent.ingestion.web import import_mail, search
 from job_agent.shortlist import BOARDS, discover as ashby, scores, exclusion, danish_required
 from job_agent.ingestion.boards import collect, EXCLUDE
@@ -112,7 +112,8 @@ class BudgetClient(httpx.Client):
             return super().post(url,**kwargs)
         if self.spent >= self.budget:
             raise StopBatch('Soglia di spesa raggiunta')
-        if kwargs['json']['model']!='gpt-5.4-mini':
+        model=kwargs['json']['model']
+        if model not in RATES or (url.endswith('/responses') and model!='gpt-5.4-mini'):
             raise StopBatch('Prezzo non disponibile per questo modello')
         try:
             response = super().post(url,**kwargs)
@@ -127,7 +128,7 @@ class BudgetClient(httpx.Client):
                 with (ROOT/'data/dashboard-web.jsonl').open('a') as log:
                     log.write(json.dumps(dict(provider='openai',estimated_usd=cost))+'\n')
             else:
-                cost = usage('openai','gpt-5.4-mini',body)['estimated_usd']
+                cost = usage('openai',model,body)['estimated_usd']
             self.spent += cost
         except (httpx.HTTPError,ValueError,TypeError,KeyError,AttributeError,OSError) as exc:
             raise StopBatch('Costo non verificabile, esecuzione sospesa') from exc

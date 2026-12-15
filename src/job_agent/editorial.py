@@ -220,7 +220,7 @@ def _revise(client,folder,job,profile,contact,v,strategy,full,context,settings,c
                 try:
                     content=body.removeprefix('Dear Hiring Team,\n\n').rsplit('Kind regards,',1)[0].strip()
                     revised,new_content,applied=targeted.apply(
-                        client,gateway('editorial')[2],folder,md,content,full,context['edits'])
+                        client,gateway('cv')[2],folder,md,content,full,context['edits'])
                     if new_content!=content:
                         letter.write_letter(v.get('checklist',[]),job,revised,profile,folder,fresh=True,
                                             editorial=dict(context,evidence=full['evidence']),revised_body=new_content)
