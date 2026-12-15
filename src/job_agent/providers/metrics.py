@@ -32,12 +32,22 @@ class Meter:
         self.start=perf_counter()
 
     def post(self,*args,**kwargs):
+        calls = draft_calls.get()
+        if calls is not None and calls["limit"] and calls["spent"] >= calls["limit"]:
+            raise DraftBudgetExceeded("Soglia di spesa bozza raggiunta")
         response=(batch_client.get() or self.client).post(*args,**kwargs)
         self.row['http_status']=response.status_code
         try:
             self.row.update(usage(self.row['provider'],self.row['model'],response.json()))
         except (ValueError,TypeError,AttributeError):
             pass
+        if calls is not None:
+            cost = self.row.get("estimated_usd")
+            calls["count"] += 1
+            calls["spent"] += cost or 0
+            calls["unknown"] |= cost is None
+            if calls["limit"] and cost is None:
+                raise DraftBudgetExceeded("Costo sconosciuto con soglia attiva")
         return response
 
     def save(self):
@@ -49,3 +59,10 @@ class Meter:
                 stream.write(json.dumps(self.row)+'\n')
         except OSError as exc:
             warnings.warn(f'Metriche non salvate: {exc}')
+
+
+# Context-local accounting also covers calls made with separate writer clients.
+draft_calls = ContextVar('draft_calls', default=None)
+
+class DraftBudgetExceeded(ValueError):
+    pass

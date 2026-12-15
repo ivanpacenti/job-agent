@@ -83,9 +83,9 @@ def evaluate(decision, checks):
                 target='both' if score<70 else decision['target'],notes=decision['notes'])
 
 
-def save(folder, history):
-    latest=history[-1]
-    result=dict(**latest,attempts=[h['score'] for h in history])
+def save(folder, history, selected=-1, **metadata):
+    latest=history[selected]
+    result=dict(**latest,**metadata,attempts=[h['score'] for h in history])
     (folder/'Quality.json').write_text(json.dumps(result,ensure_ascii=False,indent=2))
     lines=[f"# Qualità candidatura · {latest['score']}/100",latest['label'],
            'Controllo locale dei PDF. Nessuna certificazione ATS esterna.',
