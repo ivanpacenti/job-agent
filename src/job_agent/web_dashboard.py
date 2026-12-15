@@ -69,6 +69,14 @@ def version_info(docs,profile_text):
     version=next(iter(docs.values())).parent.parent
     meta=version/'internal/CV_coverage.json'
     result=dict(version=version.name,stale=True)
+    quality=version/'internal/Quality.json'
+    if quality.is_file() and quality.resolve()==quality:
+        try:
+            q=json.loads(quality.read_text())
+            if isinstance(q,dict) and isinstance(q.get('score'),int) and isinstance(q.get('metrics'),list):
+                result['quality']=q
+        except (ValueError,OSError):
+            pass
     if meta.is_file() and meta.resolve()==meta:
         try:
             expected=hashlib.sha256(profile_text.strip().encode()).hexdigest()
