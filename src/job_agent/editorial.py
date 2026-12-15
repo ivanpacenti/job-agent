@@ -8,6 +8,7 @@ from uuid import uuid4
 
 import httpx
 from .config import ROOT
+from .verification import quality
 from .matching.fit import RUBRIC, calibrate
 from .generation import cv, letter
 from .providers.gateway import gateway
@@ -89,8 +90,8 @@ Only block for substantive issues. Pass with notes for minor stylistic suggestio
 Use target letter if the CV can stay unchanged, cv for CV only, both if necessary.
 For any rejection, quote the exact offending text first in notes, explain in Italian
 and supply a minimal supported correction. Distinguish pilot from public launch.
-A fact supported by evidence but omitted from the CV is not a contradiction."""
-REVIEW = obj(dict(verdict=choices(['pass','revise','unsupported']),target=choices(['cv','letter','both']),notes=array(STRING)))
+A fact supported by evidence but omitted from the CV is not a contradiction.""" + quality.RUBRIC
+REVIEW = obj(dict(ratings=quality.RATINGS,verdict=choices(['pass','revise','unsupported']),target=choices(['cv','letter','both']),notes=array(STRING)))
 
 
 def preferences():
@@ -178,25 +179,39 @@ def write(client,folder,job,profile,prefs,contact,v,strategy,style):
                    scope="Preserve pilot, staging, local and academic scope. Only claim production when explicit.")
     rewrite_cv = True
     reviews = []
+    history = []
+    rewrite_letter = True
     for attempt in range(2):
         if rewrite_cv:
             md,pdf = cv.generate(profile,job,v,contact,folder,fresh=True,editorial=context)
             (folder/'CV.md').write_text(md)
             (folder/'CV.pdf').write_bytes(pdf)
-        name = letter.write_letter(v.get('checklist',[]),job,md,profile,folder,fresh=True,
-                                   editorial=dict(context,evidence=full['evidence']))
+        if rewrite_letter:
+            name = letter.write_letter(v.get('checklist',[]),job,md,profile,folder,fresh=True,
+                                       editorial=dict(context,evidence=full['evidence']))
         body = (folder/(name+'.txt')).read_text()
         draft = dict(cv=md[md.index('## '):],letter=body.rsplit('Kind regards,',1)[0])
+        checks = quality.pdf_checks(folder,name,body)
         decision = gateway('editorial')[2](client,EDITOR,REVIEW,dict(full,**draft))
-        reviews.append(decision)
+        result=quality.evaluate(decision,checks)
+        history.append(result)
+        quality.save(folder,history)
+        reviews.append(dict(decision,quality=result))
         (folder/'Editorial.json').write_text(json.dumps(dict(strategy=strategy,reviews=reviews),indent=2))
-        if decision['verdict']=='pass':
+        if not result['blocked'] and result['score']>=80:
             return md,name
-        rewrite_cv = decision['target'] != 'letter'
-        context.update(previous=draft,corrections=decision['notes'])
+        rewrite_cv = result['target'] != 'letter'
+        rewrite_letter = result['target'] != 'cv'
+        corrections = [*decision['notes'],*(m['reason'] for m in result['metrics'] if m['score']<80)]
+        if result['score']<70:
+            context.pop('previous',None)
+            corrections.insert(0,'Rewrite both documents from the original evidence with different examples where helpful.')
+        else:
+            context.update(previous=draft)
+        context.update(corrections=corrections)
     target = {'letter':'Lettera','cv':'CV','both':'CV e lettera'}[decision['target']]
-    notes = ' | '.join(decision['notes']) or 'Nessuna motivazione fornita'
-    raise ReviewFailure(f'Revisione non superata. {target} · {notes} · {folder / "Editorial.json"}')
+    notes = ' | '.join(corrections) or 'Nessuna motivazione fornita'
+    raise ReviewFailure(f'Revisione non superata. Qualità {result['score']}/100 · {target} · {notes} · {folder / "Editorial.json"}')
 
 
 def run(db,row,profile,prefs,contact,*,assess_only=False):
@@ -225,5 +240,6 @@ def run(db,row,profile,prefs,contact,*,assess_only=False):
     if 'incompatibile' in (v.get('eligibility'),v.get('logistics')):
         warnings.insert(0,'Vincolo V6 incompatibile. Verificare prima di inviare.')
     (folder/'Checklist.md').write_text('\n'.join([strategy['band'],strategy['reason'],*warnings]))
+    score=json.loads((folder/'Quality.json').read_text())['score']
     publish(root,folder,job,profile,dict(v,summary=strategy['reason'],flags=warnings))
-    return f"Bozza salvata · Match {strategy['match']}%"
+    return f"Bozza salvata · Match {strategy['match']}% · Qualità {score}/100" 
