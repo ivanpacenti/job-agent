@@ -32,6 +32,7 @@ class Editorial(unittest.TestCase):
             target.start()
             self.addCleanup(target.stop)
         self.reviews=['pass']
+        self.scores=[]
         self.asked=[]
         def ask(client,prompt,schema,data):
             self.asked.append((prompt,data))
@@ -40,7 +41,9 @@ class Editorial(unittest.TestCase):
                     dict(task='API',passage='V1',weight='primary',reason='Python',sources=['L7','L8'])],transferable=[],
                     distance='adjacent',screening='OK',gaps=[],questions=[],cv_angle='Backend',letter_angle='Testing')
             elif prompt==editorial.EDITOR:
-                result=dict(verdict=self.reviews.pop(0),target='letter',notes=['Check scope '*30+'final phrase'])
+                value=self.scores.pop(0) if self.scores else 90
+                ratings={k:dict(score=str(value),reason='Test') for k in editorial.quality.CRITERIA}
+                result=dict(ratings=ratings,verdict=self.reviews.pop(0),target='letter',notes=['Check scope '*30+'final phrase'])
             elif 'body' in schema['properties']:
                 result=dict(body='I am applying to Example. I automated testing using Playwright.')
             else:
@@ -109,6 +112,48 @@ class Editorial(unittest.TestCase):
         self.assertIn('Developed Python services.',md)
         self.assertTrue(pdf.startswith(b'%PDF'))
         self.assertEqual(len(plan['bullets']),1)
+
+    def test_quality_boundaries(self):
+        quality=editorial.quality
+        for score,label in [(90,'Pronta'),(89,'Buona'),(80,'Buona'),(79,'Revisione mirata'),(70,'Revisione mirata')]:
+            values={k:dict(score=score,reason='test') for k in quality.WEIGHTS}
+            q=quality.evaluate(dict(ratings=values,verdict='pass',notes=[],target='cv'),{})
+            self.assertEqual(q['score'],score)
+            self.assertTrue(q['label'].startswith(label))
+        values={k:dict(score=100,reason='test') for k in quality.WEIGHTS}
+        q=quality.evaluate(dict(ratings=values,verdict='unsupported',notes=[],target='cv'),{})
+        self.assertTrue(q['blocked'])
+        self.assertEqual(sum(quality.WEIGHTS.values()),100)
+
+    def test_quality_targeted_revision(self):
+        self.reviews=['pass','pass']
+        self.scores=[72,95]
+        editorial.write(None,self.root,JOB,PROFILE,'',{},V,self.plan(),'simple')
+        q=json.loads((self.root/'Quality.json').read_text())
+        self.assertEqual(len(q['metrics']),7)
+        self.assertTrue(70<=q['attempts'][0]<80)
+        self.assertGreaterEqual(q['score'],90)
+        self.assertEqual(sum('editorial' in data and 'ad' not in data for _,data in self.asked),1)
+
+    def test_low_score_capped(self):
+        self.reviews=['pass','pass']
+        self.scores=[40,50]
+        with self.assertRaises(editorial.ReviewFailure):
+            editorial.write(None,self.root,JOB,PROFILE,'',{},V,self.plan(),'simple')
+        q=json.loads((self.root/'Quality.json').read_text())
+        self.assertEqual(q['target'],'both')
+        self.assertEqual(len(q['attempts']),2)
+        self.assertEqual(sum('editorial' in data and 'ad' not in data for _,data in self.asked),2)
+
+    def test_quality_archive(self):
+        from job_agent.web_dashboard import version_info
+        with patch('job_agent.persistence.reviews.cached',return_value=None),patch('job_agent.generation.dossier.audits'):
+            editorial.run(None,JOB,PROFILE,'',{})
+        pdf=next(self.root.glob('applications/*/current/*_CV.pdf')).resolve()
+        result=version_info({'test':pdf},PROFILE)
+        self.assertIn('quality',result)
+        self.assertFalse(result['stale'])
+        self.assertTrue((pdf.parents[1]/'review/Verification_Quality.md').is_file())
 
     def test_unresolved(self):
         self.reviews=['unsupported']*2
