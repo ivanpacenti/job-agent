@@ -7,7 +7,7 @@ from job_agent.providers.gateway import gateway
 from job_agent.generation.pdf import letter_pdf
 PROVIDER,MODEL,ask=gateway('letter')
 
-def write_letter(items,j,md,cv,folder,*,fresh=False,editorial=None):
+def write_letter(items,j,md,cv,folder,*,fresh=False,editorial=None,revised_body=None):
     from .cv import public_text
     from job_agent.nlp.retrieval import skills
     short=any('300 parole' in x for x in items)
@@ -28,6 +28,7 @@ Do not invent scale, ownership, real-time work, startup experience or availabili
         request=gateway('editorial')[2]
         instruction=task+"""
 Use editorial.as_of as today's date. Apply editorial.edits for the letter.
+State the pilot audience once without defensive disclaimers about public rollout.
 Avoid restating the previous paragraph in the closing. Write in natural, restrained English. Address the role and company directly.
 Name the exact role in the opening. Use a simple, specific reason to join this team.
 For mobile roles lead with the actual mobile app and its users, then relevant tests
@@ -59,7 +60,9 @@ difference between pilot, commercial release, study and personal project."""
     key=folder_cache/(digest+'.json')
     from job_agent.nlp.grounding import gaps
     for attempt in range(2):
-        if not fresh and not attempt and key.is_file():
+        if revised_body is not None:
+            response=dict(body=revised_body)
+        elif not fresh and not attempt and key.is_file():
             response=json.loads(key.read_text())
         else:
             with httpx.Client(trust_env=False,timeout=120) as client:
@@ -90,7 +93,7 @@ difference between pilot, commercial release, study and personal project."""
                     problems.append('Remove unsupported terms: '+', '.join(missing))
         if not problems:
             break
-        if attempt:
+        if attempt or revised_body is not None:
             raise ValueError('Lettera non validata: '+' | '.join(problems))
         # Never reuse a rejected cache entry on the correction attempt.
         payload['correction']=problems
