@@ -230,12 +230,12 @@ def _revise(client,folder,job,profile,contact,v,strategy,full,context,settings,c
                 issues.append(('cv','writing','Riscrivi il profilo con prove valide. '+coverage['profile_error']))
             decision = recruiter[2](client,EDITOR,REVIEW,dict(full,**draft))
             style = editor[2](client,revision_prompt,STYLE_SCHEMA,dict(as_of=full['as_of'],vacancy=full['vacancy'],**draft))
-            revision.combine(decision,style,issues)
+            soft=revision.combine(decision,style,issues)
             edits=revision.track(edits,draft,decision['edits']+style['edits'],attempt+1)
             pending=[e for e in edits if e['status']!='testo modificato']
             if pending:
                 targets={'letter' if e['section']=='letter' else 'cv' for e in pending}
-                if decision['verdict']!='pass' or int(decision['ratings']['credibility']['score'])<90:
+                if soft or decision['verdict']!='pass' or int(decision['ratings']['credibility']['score'])<90:
                     targets.add(decision['target'])
                 decision['target']=next(iter(targets)) if len(targets)==1 else 'both'
             result=quality.evaluate(decision,checks)
@@ -246,7 +246,7 @@ def _revise(client,folder,job,profile,contact,v,strategy,full,context,settings,c
             if not result['blocked'] and score>=80:
                 files={key:(folder/key).read_bytes() for key in ('CV.md','CV.pdf','Evidence.json',
                        'CV_coverage.json',name+'.txt',name+'.pdf')}
-                valid.append((attempt,files,draft,score>=90 and credible and not pending))
+                valid.append((attempt,files,draft,score>=90 and credible and not pending and not soft))
                 if valid[-1][-1]:
                     stop='Obiettivo raggiunto'
                     break
@@ -282,7 +282,7 @@ def _revise(client,folder,job,profile,contact,v,strategy,full,context,settings,c
     if valid:
         return (folder/'CV.md').read_text(), name
     target = {'letter':'Lettera','cv':'CV','both':'CV e lettera'}[decision['target']]
-    notes = ' | '.join(corrections) or 'Nessuna motivazione fornita'
+    notes = ' | '.join(dict.fromkeys([*(msg for _,_,msg in issues),*corrections])) or 'Nessuna motivazione fornita'
     raise ReviewFailure(f'Revisione non superata. Qualità {result['score']}/100 · {target} · {notes} · {folder / "Editorial.json"}')
 
 

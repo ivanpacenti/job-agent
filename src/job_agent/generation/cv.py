@@ -1,6 +1,7 @@
 """Evidence-based generation and one-page fitting."""
 from job_agent.nlp import grounding
 from . import selection, composition
+from ..verification.revision import clean_employers
 from job_agent.nlp.retrieval import skills as technologies
 import hashlib
 import json
@@ -221,6 +222,7 @@ the most relevant bullet first per employer. Style and previous drafts are not e
                 plan=selection.enrich(plan,ev,guide)
                 plan=composition.supplement(plan,ev,work,guide)
             plan=complete_recent(plan,ev,required,query+' '+job['description'][:1200])
+            plan=clean_employers(plan,ev,groups)
             summary,skills,chosen,audit=check(plan,ev,work)
             break
         except ValueError as exc:

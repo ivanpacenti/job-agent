@@ -17,6 +17,30 @@ if neither is materially better. Explain briefly in Italian."""
 VOTE = obj(dict(winner=choices(['A','B','tie']), reason=STRING))
 
 
+def employer_pattern(company):
+    short = re.sub(r'\s+(?:Software|Pharma|A/S|Ltd\.?|Inc\.?|S\.p\.A\.)$', '', company, flags=re.I)
+    short = re.sub(r'\s+(?:Software|Pharma)$', '', short, flags=re.I)
+    names = '|'.join(map(re.escape, [company, short] if len(short)>=4 else [company]))
+    return names
+
+
+def clean_employers(plan, evidence, groups):
+    """Remove only trailing employer attributions under the same work heading."""
+    bullets=[]
+    for item in plan['bullets']:
+        owners={evidence.get(ref,{}).get('entry') for ref in item['sources']}
+        group=groups.get(next(iter(owners))) if len(owners)==1 else None
+        if group and group['kind']=='work':
+            employer=group['title'].split('|')[0].strip()
+            if employer:
+                pattern=r'\s+at\s+(?:'+employer_pattern(employer)+r')([.]?)$'
+                text=re.sub(pattern,r'\1',item['text'].strip(),flags=re.I)
+                if len(text.split())>=3:
+                    item=dict(item,text=text)
+        bullets.append(item)
+    return dict(plan,bullets=bullets)
+
+
 def inspect(cv, letter):
     issues = []
     for section in re.split(r'^## ', cv, flags=re.M):
@@ -25,9 +49,7 @@ def inspect(cv, letter):
         for role in section.split('\n### ')[1:]:
             title, *lines = role.splitlines()
             company = title.split('|')[0].strip()
-            short = re.sub(r'\s+(?:Software|Pharma|A/S|Ltd\.?|Inc\.?|S\.p\.A\.)$', '', company, flags=re.I)
-            short = re.sub(r'\s+(?:Software|Pharma)$', '', short, flags=re.I)
-            names = '|'.join(map(re.escape, [company, short] if len(short)>=4 else [company]))
+            names = employer_pattern(company)
             bullets = [s[2:].strip() for s in lines if s.startswith(('- ', '• '))]
             repeats = [s for s in bullets if re.search(r'\bat\s+(?:'+names+r')(?!\w)', s, re.I)]
             if len(repeats)>=2:
@@ -59,16 +81,20 @@ def combine(decision, style, issues):
         if decision['verdict']=='pass':
             decision['verdict']='revise'
     decision['notes'].extend(style['notes'])
+    soft=False
     for target,key,note in issues:
         targets.add(target)
         decision['notes'].append(note)
         rating=decision['ratings'][key]
         rating.update(score=str(min(int(rating['score']), 45 if key=='concision' else 60)),
                       reason=' '.join(msg for _,k,msg in issues if k==key))
-        if decision['verdict']=='pass':
+        if key=='concision':
+            soft=True
+        elif decision['verdict']=='pass':
             decision['verdict']='revise'
     if targets:
         decision['target']=next(iter(targets)) if len(targets)==1 else 'both'
+    return soft
 
 
 def prefer(ask, client, full, first, second, votes):
