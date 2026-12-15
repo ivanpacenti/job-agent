@@ -40,6 +40,9 @@ class Editorial(unittest.TestCase):
                 result=dict(percent='64',deadline='',band='Stretch opportunity',reason='Python',direct=[
                     dict(task='API',passage='V1',weight='primary',reason='Python',sources=['L7','L8'])],transferable=[],
                     distance='adjacent',screening='OK',gaps=[],questions=[],cv_angle='Backend',letter_angle='Testing')
+            elif prompt==editorial.revision.STYLE:
+                result=dict(ratings={k:dict(score='90',reason='ok') for k in ('writing','concision')},
+                            verdict='pass',target='both',notes=[])
             elif prompt==editorial.EDITOR:
                 value=self.scores.pop(0) if self.scores else 90
                 ratings={k:dict(score=str(value),reason='Test') for k in editorial.quality.CRITERIA}
@@ -58,6 +61,64 @@ class Editorial(unittest.TestCase):
 
     def plan(self):
         return editorial.plan(None,JOB,PROFILE,'',editorial.preferences())
+
+    def test_independent_revisions(self):
+        self.reviews=['pass']*3
+        self.scores=[81,85,96]
+        editorial.write(None,self.root,JOB,PROFILE,'',{},V,self.plan(),'simple')
+        q=json.loads((self.root/'Quality.json').read_text())
+        self.assertEqual(q['chosen'],3)
+        self.assertEqual(q['stop'],'Obiettivo raggiunto')
+        for prompt,data in self.asked:
+            if prompt in (editorial.EDITOR, editorial.revision.STYLE):
+                self.assertFalse({'previous','corrections','score'} & data.keys())
+        self.assertTrue(any('corrections' in data.get('editorial',{}) for _,data in self.asked))
+
+    def test_keep_best(self):
+        self.reviews=['pass','pass']
+        self.scores=[85,80]
+        editorial.write(None,self.root,JOB,PROFILE,'',{},V,self.plan(),'simple')
+        q=json.loads((self.root/'Quality.json').read_text())
+        self.assertEqual(q['chosen'],1)
+        self.assertEqual(q['score'],max(q['attempts']))
+        self.assertIn('manuale',q['label'])
+
+    def test_repeated_company_and_current_role(self):
+        md='## Experience\n### Alpha Pharma A/S | Engineer | 2025 - Present\n'
+        md+='- Built pipelines at Alpha.\n- Added logging at Alpha.\n'
+        issues=editorial.revision.inspect(md,'Earlier at Alpha Pharma A/S, I worked on CI.')
+        self.assertEqual([x[1] for x in issues],['concision','credibility'])
+        self.assertFalse(editorial.revision.inspect(md.replace(' at Alpha',''),'I work at Alpha.'))
+        self.assertFalse(editorial.revision.inspect(md.replace(' at Alpha','').replace('Present','2026'),'Earlier at Alpha, I worked on CI.'))
+        d=dict(ratings={k:dict(score='99',reason='ok') for k in editorial.quality.CRITERIA},
+               notes=[],target='cv',verdict='pass')
+        editorial.revision.combine(d,dict(ratings={},notes=[],target='cv',verdict='pass'),issues)
+        self.assertEqual(d['target'],'both')
+        self.assertNotEqual(d['verdict'],'pass')
+
+    def test_order_bias(self):
+        for answers,expected in [(('A','A'),None),(('B','A'),1),(('A','B'),0)]:
+            it=iter(answers)
+            def ask(*args):
+                return dict(winner=next(it))
+            votes=[]
+            self.assertEqual(editorial.revision.prefer(ask,None,{},'old','new',votes),expected)
+            self.assertEqual(len(votes),2)
+
+    def test_budget(self):
+        from job_agent.providers.metrics import Meter, draft_calls, DraftBudgetExceeded
+        from unittest.mock import Mock
+        client=Mock()
+        client.post.return_value.json.return_value=dict(usage=dict(prompt_tokens=100,completion_tokens=50))
+        token=draft_calls.set(dict(count=0,limit=.0001,spent=0.,unknown=False))
+        try:
+            meter=Meter(client,'editorial','openai','gpt-5.4-mini')
+            meter.post()
+            with self.assertRaises(DraftBudgetExceeded):
+                meter.post()
+            client.post.assert_called_once()
+        finally:
+            draft_calls.reset(token)
 
     def test_original_passage(self):
         ad = 'Udvikl API’er til sundhedsvæsenet. ' * 35
@@ -137,7 +198,7 @@ class Editorial(unittest.TestCase):
 
     def test_low_score_capped(self):
         self.reviews=['pass','pass']
-        self.scores=[40,50]
+        self.scores=[40,40]
         with self.assertRaises(editorial.ReviewFailure):
             editorial.write(None,self.root,JOB,PROFILE,'',{},V,self.plan(),'simple')
         q=json.loads((self.root/'Quality.json').read_text())

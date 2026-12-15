@@ -8,3 +8,16 @@
 [nlp]
 threshold = 0.16
 top_k = 3
+
+[revision]
+max_attempts = 3
+max_usd = 0.0 # soglia facoltativa per la bozza, escluso matching
+pairwise = true
+
+# Facoltativo. Senza queste sezioni viene usato il modello editoriale.
+# [recruiter]
+# provider = "openai"
+# model = "gpt-5.4-mini"
+# [copy_editor]
+# provider = "ollama"
+# model = "qwen3:32b"
