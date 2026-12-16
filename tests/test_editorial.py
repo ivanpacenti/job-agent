@@ -515,3 +515,44 @@ class TransferTest(unittest.TestCase):
             self.value['direct']=[dict(weight='core',quote='backend services',sources=['L8']) | edit]
             with self.assertRaises(ValueError):
                 self.check()
+
+
+class DirectRanking(unittest.TestCase):
+    def test_frontend_render_and_scan(self):
+        profile = """Example Person
+Developer
+Professional base: Copenhagen
+PROFESSIONAL EXPERIENCE
+Company | Developer
+2025 - Present
+- Built a mobile app in Flutter.
+- Created React components with TypeScript.
+- Maintained Docker containers.
+- Developed React forms.
+PERSONAL PROJECTS
+Shop | Developer
+- Built an Angular frontend with TypeScript.
+EDUCATION
+University | MSc
+"""
+        job = dict(title='Software Engineer (Frontend)', company='Example',
+                   description='Build web applications with React and TypeScript. Docker helpful.')
+        _, _, ev, work = direct.cv.parse(profile)
+        guide = direct._focus(job, ev, work)
+        self.assertEqual(guide['project'], 'L13')
+        def claim(k):
+            return dict(text=ev[k]['text'], sources=[k])
+        plan = dict(profile=dict(text='React developer.', sources=['L8']),
+                    skills=[dict(text='React', sources=['L8'])],
+                    bullets=[claim(k) for k in ['L7','L9','L8','L10']])
+        with tempfile.TemporaryDirectory() as folder:
+            md, _ = direct.cv.generate(profile, job, dict(requirements=[]), {}, Path(folder),
+                                       fresh=True, supplied=plan, role_guide=guide)
+        scan = direct._scan(md, guide)
+        self.assertIn('React', scan['first_three_by_employer'][0][0])
+        self.assertIn('React', scan['first_three_by_employer'][0][1])
+        self.assertEqual(len(scan['first_three_by_employer'][0]), 3)
+        self.assertIn('Angular frontend', md)
+        self.assertEqual(direct._scan('React', guide)['omitted_terms'], ['docker','typescript'])
+        mobile = direct._focus(dict(job, title='Mobile Developer', description='Flutter'), ev, work)
+        self.assertEqual(mobile['lead'], 'L7')
