@@ -84,6 +84,21 @@ def public_text(text):
     return text.strip()
 
 
+def _ci_proof(text):
+    return re.sub(r'\b(?:CI\s*[/‐‑–-]\s*CD|continuous integration (?:and|&) continuous (?:delivery|deployment))\b',
+                  'CI/CD', text, flags=re.I)
+
+
+def _profile_ci_source(refs, ev):
+    """Only recover explicit pipeline evidence from an already cited job."""
+    jobs = {ev[k]['entry'] for k in refs if ev[k].get('context') == 'work'}
+    for key, row in ev.items():
+        if (row.get('context') == 'work' and row.get('bullet') and row.get('entry')
+                and row['entry'] in jobs and 'ci/cd' in technologies(_ci_proof(row['text']))
+                and not re.search(r"\b(no|never|not|without|learning|planned|didn't)\b", row['text'], re.I)):
+            return key
+
+
 def check(plan,ev,work,*,omit_profile=False,drop_skills=False):
     validate(plan,SCHEMA)
     skills=[]
@@ -99,6 +114,17 @@ def check(plan,ev,work,*,omit_profile=False,drop_skills=False):
                 raise ValueError('Prova mancante: '+text[:70])
             proof=' '.join(ev[k]['text'] for k in refs)
             missing=grounding.gaps(text,proof)+sorted(technologies(text)-technologies(proof))
+            if kind == 'profile' and missing == ['ci/cd']:
+                if 'ci/cd' in technologies(_ci_proof(proof)):
+                    missing = []
+                else:
+                    source = _profile_ci_source(refs, ev)
+                    if source:
+                        refs = [*refs, source]
+                        missing = []
+                    else:
+                        raise ValueError("Profilo: cita una prova esplicita di CI/CD dalla relativa esperienza "
+                                         "oppure rimuovi CI/CD dal profilo. " + text[:80])
             contexts={ev[k].get('context') for k in refs}
             if drop_skills and kind=='skills' and (
                 missing or contexts.intersection({'aspiration','theory'})
