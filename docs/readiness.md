@@ -14,3 +14,5 @@
 8. Document release gates and rollout.
 
 Phases 2 and 3. Direct writer and reviewer use the exact IDs exercised by the owner. Matching and classic defaults are unchanged. Connected activity hints group source IDs by entry, context and theme, with overlapping facets. They do not prove project identity, seniority or duration. Original IDs remain authoritative. 163 legacy tests passed after ranking changes.
+
+Phases 4 and 5. Direct review uses structured findings with unique quotes. A single optional repair can precede or follow review. No automatic second whole pair. Failed factual review stays in staging even after a patch. An unreviewed patch requires human inspection, and scores refer to the original. Replaying a cached response costs zero new calls. Stage logs under Run.json retain private model output, IDs, prompt hashes and measured tokens. Keep data and applications private. Tests cover failed rendering followed by replay and rejected invented patches.

@@ -43,6 +43,8 @@ class Meter:
 
     def post(self,*args,**kwargs):
         calls = draft_calls.get()
+        if calls is not None and calls['count'] >= calls.get('max_calls', float('inf')):
+            raise DraftBudgetExceeded("Limite chiamate per bozza raggiunto")
         if calls is not None and calls["limit"] and calls["spent"] >= calls["limit"]:
             raise DraftBudgetExceeded("Soglia di spesa bozza raggiunta")
         response=(batch_client.get() or self.client).post(*args,**kwargs)
@@ -53,6 +55,8 @@ class Meter:
             pass
         if calls is not None:
             cost = self.row.get("estimated_usd")
+            calls.setdefault('tokens',[]).append({k:self.row.get(k) for k in
+                ('model','stage','input','cached','output','estimated_usd','http_status')})
             calls["count"] += 1
             calls["spent"] += cost or 0
             calls["unknown"] |= cost is None

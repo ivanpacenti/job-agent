@@ -60,10 +60,12 @@ class Editorial(unittest.TestCase):
                 result=dict(changes=self.changes)
             elif prompt==editorial.cv.PROFILE_REPAIR:
                 result=dict(text='Built production services.' if self.bad_repair else 'Developed Python services.',sources=['L7'])
-            elif prompt==editorial.EDITOR:
+            elif prompt.startswith(editorial.EDITOR):
                 value=self.scores.pop(0) if self.scores else 90
                 ratings={k:dict(score=str(value),reason='Test') for k in editorial.quality.CRITERIA}
                 result=dict(ratings=ratings,edits=[],verdict=self.reviews.pop(0),target='letter',notes=['Check scope '*30+'final phrase'])
+                if 'findings' in schema['properties']:
+                    result['findings']=getattr(self,'findings',[])
             elif 'body' in schema['properties']:
                 result=dict(body='I am applying to Example. I automated testing using Playwright.')
             else:
@@ -389,7 +391,7 @@ class Editorial(unittest.TestCase):
     def test_direct_one_pair_and_review(self):
         q=self.direct_run()
         self.assertEqual(q['mode'],'direct')
-        self.assertEqual([p for p,d in self.asked],[editorial.STRATEGY,direct.PROMPT,editorial.EDITOR])
+        self.assertEqual([p for p,d in self.asked],[editorial.STRATEGY,direct.PROMPT,editorial.EDITOR+direct.assurance.GUIDANCE])
         self.assertEqual(self.asked[1][1]['vacancy'],JOB['description'])
         self.assertIn('L8',self.asked[1][1]['evidence'])
 
@@ -400,10 +402,43 @@ class Editorial(unittest.TestCase):
 
     def test_direct_factual_review(self):
         self.reviews=['unsupported','pass']
+        with self.assertRaises(editorial.ReviewFailure):
+            self.direct_run()
+        self.assertEqual(len(self.asked),3)  # matching, generation and review
+        run=json.loads(next(self.root.rglob('Run.json')).read_text())
+        self.assertEqual(run['state'],'HUMAN_REVIEW')
+
+    def test_direct_patch(self):
+        self.findings=[dict(id='A',severity='MAJOR',document='letter',section='letter',
+            quote='I automated testing using Playwright.',problem='wording',basis='L8',
+            action='be precise',blocks='no')]
+        self.changes=[dict(id='A',replacement='I used Playwright to automate testing.',sources=['L8'])]
         q=self.direct_run()
-        self.assertEqual(q['chosen'],2)
-        self.assertEqual(len(self.asked),5)
-        self.assertTrue(q['methods'][0]['blocked'])
+        self.assertEqual(q['methods'][0]['applied'],['A'])
+        self.assertTrue(q['manual'])
+        self.assertEqual(len(self.asked),4)
+        folder=next(self.root.rglob('Before.json')).parent
+        before=json.loads((folder/'Before.json').read_text())
+        self.assertEqual(before['cv'],(folder/'CV.md').read_text())
+        self.assertEqual(before['letter'].replace(self.findings[0]['quote'],self.changes[0]['replacement']),
+                         (folder/'Cover_letter.txt').read_text())
+
+    def test_direct_invalid_patch(self):
+        self.findings=[dict(id='A',severity='BLOCKER',document='letter',section='letter',
+            quote='I automated testing using Playwright.',problem='scope',basis='L8',
+            action='be precise',blocks='yes')]
+        self.changes=[dict(id='A',replacement='I owned production Kubernetes.',sources=['L8'])]
+        with self.assertRaises(editorial.ReviewFailure):
+            self.direct_run()
+        self.assertNotIn('Kubernetes',next(self.root.rglob('Cover_letter.txt')).read_text())
+
+    def test_direct_render_resume(self):
+        with patch.object(direct.cv,'pdf_bytes',side_effect=OverflowError('overflow')):
+            with self.assertRaises(editorial.ReviewFailure):
+                self.direct_run()
+        self.assertTrue(next(self.root.rglob('Run.json')).exists())
+        self.direct_run()
+        self.assertEqual([p for p,d in self.asked].count(direct.PROMPT),1)
 
     def test_direct_no_unsafe_publish(self):
         self.reviews=['unsupported','unsupported']

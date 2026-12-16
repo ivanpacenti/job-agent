@@ -347,7 +347,7 @@ def run(db,row,profile,prefs,contact,*,assess_only=False,direct_mode=False):
         if direct_mode:
             from .generation import direct
             direct.write(client,folder,job,profile,contact,v,source(job,profile,prefs,style),
-                         SETTINGS.get('direct',{}),gateway('direct_writer' if SETTINGS.get('direct_writer') else 'cv'),
+                         dict(SETTINGS.get('direct',{}),resume=ROOT/'data/direct-recovery'),gateway('direct_writer' if SETTINGS.get('direct_writer') else 'cv'),
                          gateway('direct_reviewer' if SETTINGS.get('direct_reviewer') else 'recruiter' if SETTINGS.get('recruiter') else 'editorial'),
                          EDITOR,REVIEW,ReviewFailure)
         else:

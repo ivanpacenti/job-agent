@@ -98,6 +98,10 @@ def apply(client, ask, folder, md, body, full, edits):
                 or (doc=='cv' and not refs)):
             raise ValueError('Modifica non supportata dalle fonti')
         proof=' '.join(evidence[k]['text'] for k in refs)
+        from .accomplishments import scope
+        scope(value,proof)
+        if cv.grounding.gaps(value,proof):
+            raise ValueError('Ambito della modifica senza riscontro')
         if cv.numbers(value)-cv.numbers(proof) or cv.technologies(value)-cv.technologies(proof):
             raise ValueError('Nuovi numeri o tecnologie privi di prova')
         if item:
