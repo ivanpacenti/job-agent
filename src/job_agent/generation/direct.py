@@ -1,5 +1,7 @@
 """One joint application, one independent review and at most one repair."""
 import json
+import re
+from collections import Counter
 from datetime import date
 from time import perf_counter
 
@@ -24,10 +26,18 @@ Use role_focus as ranking hints only. Make the strongest directly supported
 role example visible in the profile and first three bullets of its employer.
 Lead the letter with that example. Prefer the suggested project over unrelated
 ones and include supported relevant skills. Keep adjacent experience distinct.
+Each bullet must make sense on its own after sorting and trimming. Name
+the specific product in every release or pilot bullet. Never let a mobile
+pilot refer back to a web product. Vary opening verbs by describing actual
+actions. Avoid repeating the same accomplishment in different words.
 Aim for a readable single page. Avoid repeated tools, stock phrases and disclaimers.
 Write the letter body only, without greeting or signature. Mention the hiring
 company and role. Explain a concrete example and why this team's work matters to
-the applicant. Complement the CV. Use at most 220 words. If given a correction,
+the applicant. Open with one concrete task and a user problem or design
+choice. Use plain spoken English. Avoid discussing your own relevance,
+defensive contrasts, job-ad summaries, 'quality guardrails', 'quality-minded
+delivery' and 'what stands out'. Connect one product detail to a reason for
+joining. Do not invent user feedback or outcomes. Complement the CV. Use at most 220 words. If given a correction,
 fix the defect and preserve the other supported material."""
 
 
@@ -49,7 +59,6 @@ def write(client,folder,job,profile,contact,v,full,settings,writer,judge,review_
 
 def _activities(plan, ev, groups, required, query):
     """Remove redundant headings and retain only activity citations for each job."""
-    import re
 
     def key(text):
         return re.findall(r'\w+', text.casefold())
@@ -72,6 +81,12 @@ def _activities(plan, ev, groups, required, query):
                 activities = [ref for ref in refs if ev[ref]['bullet']]
                 if activities:
                     item = dict(item, sources=activities)
+        # Keep the platform explicit even if the PDF drops the preceding bullet.
+        text = item['text']
+        if re.search(r'\bfor (?:Android|iOS)\b', text, re.I) and not re.search(r'\bweb\b', text, re.I):
+            text = re.sub(r'^(Distributed|Released|Tested|Built) the (?:application|app)\b',
+                          r'\1 a mobile application', text)
+            item = dict(item, text=text)
         bullets.append(item)
     clean = dict(plan, bullets=bullets)
     restore = {k: required[k] for k in removed if k in required}
@@ -87,6 +102,24 @@ def _focus(job, ev, work):
         demonstrated.update(selection.terms(ev[ref]['text']))
     guide['relevant'] = sorted(wanted & demonstrated)
     return guide
+
+
+def _style_notes(md, letter):
+    notes = []
+    for block in re.split(r'^### ', md, flags=re.M)[1:]:
+        block = block.split('\n## ', 1)[0]
+        verbs = Counter(re.findall(r'^- (\w+)', block, re.M))
+        for verb, count in verbs.items():
+            if count >= 2:
+                notes.append(f"{block.split('|')[0].strip()}: {count} punti iniziano con {verb}.")
+        for line in block.splitlines():
+            if line.startswith('- ') and re.search(r'\b(?:the|this) (?:application|app)\b', line, re.I):
+                notes.append('Controlla il riferimento al prodotto: ' + line[:100])
+    for phrase in ('my strongest directly relevant example', 'quality guardrails',
+                   'quality-minded delivery', 'not limited to', 'stands out to me'):
+        if phrase in letter.casefold():
+            notes.append(f'Lettera: sostituisci “{phrase}” con un esempio concreto.')
+    return notes
 
 
 def _scan(md, guide):
@@ -129,9 +162,11 @@ def generate(client,folder,job,profile,contact,v,full,writer,judge,review_prompt
         issues=revision.inspect(**draft)
         issues.extend(revision.date_issues(draft['cv'],date.fromisoformat(full['as_of'])))
         scan = _scan(draft['cv'], guide)
+        scan['style_hints'] = _style_notes(draft['cv'], draft['letter'])
         decision=judge[2](client,review_prompt,schema,dict(full,**draft,first_impression=scan))
         decision['notes'].extend(msg for _,_,msg in issues)
         result=quality.evaluate(decision,checks,issues)
+        decision['notes'].extend(scan['style_hints'])
         if scan['omitted_terms']:
             decision['notes'].append("Termini dell’annuncio presenti nelle esperienze ma assenti dal CV, "
                                      "da valutare nel contesto: " + ', '.join(scan['omitted_terms']))
