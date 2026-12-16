@@ -10,7 +10,8 @@ from time import perf_counter
 import httpx
 
 from . import editorial
-from .config import ROOT
+from .config import ROOT, SETTINGS
+from .services.approval import check_job
 from .generation import direct
 from .persistence.reviews import profile
 from .providers import openai
@@ -28,7 +29,7 @@ def jobs(path, ids):
         rows = []
         if ids:
             for ident in dict.fromkeys(ids):
-                row = db.execute('SELECT id,company,title,description FROM jobs WHERE id=?', (ident,)).fetchone()
+                row = db.execute('SELECT * FROM jobs WHERE id=?', (ident,)).fetchone()
                 if not row or not (row['description'] or '').strip():
                     raise SystemExit(f'{ident}: annuncio assente o senza descrizione.')
                 rows.append(dict(row))
@@ -36,7 +37,7 @@ def jobs(path, ids):
             def norm(value):
                 return ' '.join((value or '').casefold().split())
 
-            entries = db.execute('SELECT id,company,title,description FROM jobs').fetchall()
+            entries = db.execute('SELECT * FROM jobs').fetchall()
             for company, title in TARGETS:
                 candidates = [r for r in entries if norm(company) in norm(r['company'])
                               or norm(title) == norm(r['title'])]
@@ -74,7 +75,7 @@ def run_one(client, root, job, cv, contact, full, writer, limit):
     error = None
     try:
         direct.write(client, folder, job, cv, contact, dict(requirements=[], checklist=[]),
-                     full, dict(max_usd=limit), backend(writer, 'writer', records),
+                     full, dict(SETTINGS.get('direct',{}),max_usd=limit), backend(writer, 'writer', records),
                      backend(JUDGE, 'judge', records), editorial.EDITOR, editorial.REVIEW,
                      editorial.ReviewFailure)
     except (ValueError, httpx.HTTPError, OverflowError) as exc:
@@ -82,7 +83,15 @@ def run_one(client, root, job, cv, contact, full, writer, limit):
     path = folder / 'Quality.json'
     quality = json.loads(path.read_text()) if path.exists() else {}
     costs = [r['estimated_usd'] for r in records]
-    return dict(job=job['id'], writer=writer, judge=JUDGE, error=error,
+    trace=folder/'Run.json'
+    run=json.loads(trace.read_text()) if trace.exists() else {}
+    reviews=[e['output'] for e in run.get('events',[]) if 'ratings' in e['output']]
+    return dict(state=run.get('state'), recovered=run.get('reused',0),
+                human_review=quality.get('manual'), metrics=quality.get('metrics',[]),
+                corrected=bool(run.get('applied')),
+                findings=[f['severity'] for d in reviews for f in d.get('findings',[])],
+                renders=(folder/'CV.pdf').exists() and any((folder/f).exists() for f in ('Cover_letter.pdf','Motivation.pdf')),
+                job=job['id'], writer=writer, judge=JUDGE, error=error,
                 score=quality.get('score'), attempts=quality.get('attempts'),
                 seconds=round(perf_counter()-started, 2), calls=len(records),
                 usd=None if None in costs else round(sum(costs), 7))
@@ -91,18 +100,22 @@ def run_one(client, root, job, cv, contact, full, writer, limit):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('ids', nargs='*')
+    parser.add_argument('--sol-only',action='store_true',help='Confronta con la baseline Sol già salvata')
     parser.add_argument('--live', action='store_true', help='Invia dati a OpenAI a pagamento')
     parser.add_argument('--budget', type=float, default=.45, help='USD totali, ultima chiamata esclusa dal controllo preventivo')
     args = parser.parse_args()
     if not 0 < args.budget < float('inf'):
         parser.error('Budget non valido')
     rows = jobs(ROOT/'data/jobs.db', args.ids)
+    writers=('gpt-6.2-sol',) if args.sol_only else WRITERS
+    for job in rows:
+        check_job(job)
     cv, prefs = profile()
     if not cv:
         parser.error('Profilo mancante')
     for job in rows:
         print(job['id'], job['company'], job['title'])
-    print('Generatori', WRITERS, 'Revisore', JUDGE, 'Soglia USD', args.budget)
+    print('Generatori', writers, 'Revisore', JUDGE, 'Soglia USD', args.budget)
     if not args.live:
         print('Simulazione senza chiamate API. Usa --live per generare.')
         return
@@ -116,13 +129,13 @@ def main():
     with httpx.Client(timeout=180, trust_env=False) as client:
         for job in rows:
             full = editorial.source(job, cv, prefs, editorial.preferences())
-            for writer in WRITERS:
+            for writer in writers:
                 if spent >= args.budget:
                     print('Soglia raggiunta')
                     return
                 row = run_one(client, root, job, cv, contact, full, writer,
                               min(.15, args.budget-spent))
-                print(row, flush=True)
+                print({k:v for k,v in row.items() if k!='metrics'}, flush=True)
                 with (root/'results.jsonl').open('a') as stream:
                     print(json.dumps(row), file=stream)
                 if row['usd'] is None:

@@ -3,7 +3,7 @@ from datetime import date, datetime, timezone
 from hashlib import sha256
 import json
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, parse_qsl, urlencode
 
 from ..generation.assurance import digest, save
 from ..persistence.archive import locate
@@ -36,7 +36,9 @@ def keys(meta: dict, description: str) -> set[str]:
     for key in ('linkedin','source','url','source_url'):
         link=urlsplit(meta.get(key) or '')
         if link.hostname and link.path.strip('/'):
-            result.add('url:'+link.hostname+link.path.rstrip('/')+('?'+link.query if link.query else ''))
+            query=urlencode(sorted((k,v) for k,v in parse_qsl(link.query)
+                                   if not k.lower().startswith(('utm_', 'trk', 'trackingid'))))
+            result.add('url:'+link.hostname+link.path.rstrip('/')+('?'+query if query else ''))
     if description.strip() and meta.get('company') and meta.get('title'):
         result.add('text:'+digest([' '.join(t.lower().split()) for t in
                                   (meta['company'],meta['title'],description)]))

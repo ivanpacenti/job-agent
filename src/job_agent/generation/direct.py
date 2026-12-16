@@ -32,7 +32,7 @@ IDs. Never output headings, job titles or dates as bullets. They are rendered
 automatically. Use one exact skill name per skills item.
 Use role_focus as ranking hints only. Make the strongest directly supported
 role example visible in the profile and first three bullets of its employer.
-Lead the letter with that example. Prefer the suggested project over unrelated
+Connect that example directly to the product. Prefer the suggested project over unrelated
 ones and include supported relevant skills. Keep adjacent experience distinct.
 Each bullet must make sense on its own after sorting and trimming. Name
 the specific product in every release or pilot bullet. Never let a mobile
@@ -275,6 +275,8 @@ def generate(client,folder,job,profile,contact,v,full,writer,judge,review_prompt
                 revision.restore(folder,original)
                 errors.append(str(exc))
                 passed=False
+        if not passed and not result['reasons']:
+            result['reasons'].extend([*errors, *(f['problem'] for f in findings if f['severity'] in ('BLOCKER','MAJOR'))])
         if not passed:
             result.update(manual=True,label='Revisione umana necessaria')
         quality.save(folder,history,chosen=len(history),mode='direct',methods=methods,

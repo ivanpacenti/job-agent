@@ -44,12 +44,14 @@ class Session:
     def __init__(self, path: Path, folder: Path, calls: dict):
         self.path, self.folder, self.calls = path, folder, calls
         self.events = []
+        self.reused = 0
         self.pending = True
 
     def request(self, model: tuple, client, prompt: str, schema: dict, data: dict):
         key = digest([model[:2],prompt,schema,data])
         path = self.path / (key+'.json')
         if path.exists():
+            self.reused += 1
             result = json.loads(path.read_text())
         else:
             result = model[2](client,prompt,schema,data)
@@ -62,7 +64,7 @@ class Session:
         return result
 
     def record(self,state: str, **extra) -> None:
-        save(self.folder/'Run.json',dict(state=state,events=self.events,usage=self.calls,**extra))
+        save(self.folder/'Run.json',dict(state=state,events=self.events,usage=self.calls,reused=self.reused,**extra))
 
     def finish(self,state: str, **extra) -> None:
         self.record(state, **extra)

@@ -142,3 +142,78 @@ class Browser(unittest.TestCase):
         obstacle.count.return_value=1
         with self.assertRaises(ValueError):
             fill(page,url,dict(name='Example'))
+
+
+class Benchmark(unittest.TestCase):
+    def test_matrix(self):
+        from job_agent.readiness_benchmark import matrix
+        rows=matrix("""Example
+Role
+Base
+PROFESSIONAL EXPERIENCE
+Company | Developer
+- Built a Flutter helpdesk application from scratch.
+- Built interactive ISA tax forms using React and TypeScript so users could save and resume.
+- Automated manual releases with Python and GitHub Actions.
+EDUCATION
+Example | University""")
+        self.assertEqual(len(rows),10)
+        self.assertEqual(rows[1]['lead'],'L7')
+        self.assertEqual(rows[2]['lead'],'L6')
+        self.assertEqual(rows[-1]['coverage']['rust'],'missing')
+
+
+class PaidPathSimulation(unittest.TestCase):
+    def test_strict_contract_and_usage(self):
+        import json
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        import httpx
+        from job_agent import compare_direct as bench
+        from job_agent.providers import metrics
+        from job_agent.verification.quality import CRITERIA
+        from job_agent.services import approval
+        from job_agent.persistence.archive import publish
+        from job_agent.generation.dossier import dossier
+        from datetime import datetime
+        text="""Example Person
+Software Developer
+Professional base: Copenhagen
+PROFESSIONAL EXPERIENCE
+Company | Developer
+2025 - Present
+- Developed Python services.
+EDUCATION
+University | MSc Computer Science
+Expected completion: December 2027"""
+        job=dict(id='7',company='Example',title='Developer',description='Develop Python APIs.',fetch_status='retrieved')
+        claim=dict(text='Developed Python services.',sources=['L7'])
+        pair=dict(cv=dict(profile=dict(text='Python developer.',sources=['L7']),
+                          skills=[dict(text='Python',sources=['L7'])],bullets=[claim]),
+                  letter='I am applying to Example because I like building Python services.')
+        review=dict(ratings={k:dict(score='90',reason='ok') for k in CRITERIA},
+                    verdict='pass',target='both',notes=[],findings=[],edits=[])
+        def post(req):
+            data=json.loads(req.content)
+            self.assertTrue(data['response_format']['json_schema']['strict'])
+            payload=pair if data['model']=='gpt-6.2-sol' else review
+            return httpx.Response(200,json=dict(choices=[dict(finish_reason='stop',
+                message=dict(content=json.dumps(payload)))],usage=dict(prompt_tokens=10000,completion_tokens=1000)))
+        with tempfile.TemporaryDirectory() as tmp, httpx.Client(transport=httpx.MockTransport(post)) as client:
+            root=Path(tmp)
+            with patch.object(metrics,'ROOT',root),patch.dict('os.environ',{'OPENAI_API_KEY':'fixture'}):
+                result=bench.run_one(client,root,job,text,dict(email='fixture@example.org',phone='+4512345678'),
+                    bench.editorial.source(job,text,'',''), 'gpt-6.2-sol',.1)
+            self.assertIsNone(result['error'],result)
+            self.assertEqual(result['calls'],2)
+            self.assertEqual(result['usd'],.045)
+            path=root/'7/gpt-6.2-sol'
+            dossier(path,job,{},datetime.now().astimezone())
+            publish(root/'apps',path,job,text,{})
+            dest,token=approval.review(root/'apps',job,text)
+            approval.decide(dest,token,True)
+            approval.require_approval(dest)
+            next((dest/'current').glob('*_CV.pdf')).write_bytes(b'changed')
+            with self.assertRaises(ValueError):
+                approval.require_approval(dest)

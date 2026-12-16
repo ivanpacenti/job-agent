@@ -43,6 +43,9 @@ class Meter:
 
     def post(self,*args,**kwargs):
         calls = draft_calls.get()
+        if (calls and calls['limit'] and self.row['provider']=='openai'
+                and self.row['model'] not in RATES):
+            raise DraftBudgetExceeded("Prezzo del modello sconosciuto")
         if calls is not None and calls['count'] >= calls.get('max_calls', float('inf')):
             raise DraftBudgetExceeded("Limite chiamate per bozza raggiunto")
         if calls is not None and calls["limit"] and calls["spent"] >= calls["limit"]:

@@ -88,7 +88,10 @@ def scope(text: str, proof: str) -> None:
                     r'commercial(?:ly)?|publicly launched', r'owned|ownership',
                     r'senior|principal', r'production'):
         if matches(pattern,text) and not matches(pattern,proof):
-            raise ValueError('Ambito non documentato: '+text[:95])
+            raise ValueError('Ambito non documentato ('+pattern+'): '+text[:95])
+    if matches(r'commercial launch|commercially released|launched',text) and matches(
+            r'not launched|never launched|not released|before launch|unfinished|partial(?:ly)?',proof):
+        raise ValueError('Lancio commerciale non dimostrato')
     if matches('pilot|staging|partial deployment|prototype', proof) and matches(
             r'production|commercially|publicly released|public launch',text):
         raise ValueError('Verificare ambito del rilascio: '+text[:95])
