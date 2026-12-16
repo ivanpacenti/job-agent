@@ -227,14 +227,14 @@ def deduplicate_profile(plan):
     return dict(plan,profile=dict(plan['profile'],text=' '.join(kept)))
 
 
-def generate(cv,job,v,contact,folder,*,fresh=False,editorial=None,supplied=None):
+def generate(cv,job,v,contact,folder,*,fresh=False,editorial=None,supplied=None,role_guide=None):
     lines,groups,ev,work=parse(cv)
     payload=dict(title=job['title'],company=job['company'],job=job['description'],evidence=ev,
                  hints=[r['label'] for r in v['requirements'] if r['esito']=='soddisfatto'])
     query=job['title']+' '+ ' '.join(r.get('job_quote','') for r in v['requirements'] if r.get('type')=='tecnico')
-    payload['ranked_ids']=grounding.rank(query+' '+job['description'][:1200],ev)
+    payload['ranked_ids']=[] if role_guide else grounding.rank(query+' '+job['description'][:1200],ev)
     focus = (editorial or {}).get('strategy',{}).get('focus',[])
-    guide = selection.brief(job,ev,work,focus,payload['ranked_ids'])
+    guide = role_guide or selection.brief(job,ev,work,focus,payload['ranked_ids'])
     payload['selection'] = {k:v for k,v in guide.items() if k!='priority'}
     required = {owner:[k for k,x in ev.items() if x['entry']==owner and x['bullet']]
                 for owner in work[:2]}
@@ -286,6 +286,8 @@ the most relevant bullet first per employer. Style and previous drafts are not e
                     plan=dict(plan,profile=request(client,PROFILE_REPAIR,CLAIM,repair))
         try:
             validate(plan,SCHEMA)
+            if role_guide and guide['project']:
+                plan=selection.enrich(plan,ev,dict(guide,lead=None))
             if supplied is None:
                 if attempt or editorial is None:
                     plan=repair_bullets(plan,ev,guide)
@@ -338,7 +340,7 @@ the most relevant bullet first per employer. Style and previous drafts are not e
         return label+(' | '+dates if dates else '')
     best=None
     for selected in selection.layouts(audit,ev,work,guide):
-        if supplied is not None or (editorial or {}).get('previous'):
+        if (supplied is not None and not role_guide) or (editorial or {}).get('previous'):
             selected={k:sorted(items,key=chosen[k].index) for k,items in selected.items()}
         projects=[k for k in selected if groups[k]['kind']=='project']
         out=['# '+lines[0].strip().title(),' | '.join(str(x) for x in
