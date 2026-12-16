@@ -28,5 +28,15 @@ pairwise = true
 # model = "qwen3:32b"
 
 [direct]
+min_score = 80
+max_calls = 3
 # USD per bozza, escluso matching. Verificata prima di ogni chiamata. 0 disattiva.
 max_usd = 0.15
+
+[direct_writer]
+provider = "openai"
+model = "gpt-6.2-sol"
+
+[direct_reviewer]
+provider = "openai"
+model = "gpt-6.1-terra"

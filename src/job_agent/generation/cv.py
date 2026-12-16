@@ -1,6 +1,6 @@
 """Evidence-based generation and one-page fitting."""
 from job_agent.nlp import grounding
-from . import selection, composition
+from . import selection, composition, accomplishments
 from ..verification.revision import clean_employers
 from job_agent.nlp.retrieval import skills as technologies
 import hashlib
@@ -146,6 +146,10 @@ def check(plan,ev,work,*,omit_profile=False,drop_skills=False):
                     else:
                         raise ValueError("Profilo: cita una prova esplicita di CI/CD dalla relativa esperienza "
                                          "oppure rimuovi CI/CD dal profilo. " + text[:80])
+            if kind == 'bullets':
+                accomplishments.scope(text,proof)
+            if 'aws' in missing and re.search(r'\bAmazon (?:RDS|S3|Aurora|CloudFront|EC2)\b',proof,re.I):
+                missing.remove('aws')
             contexts={ev[k].get('context') for k in refs}
             if drop_skills and kind=='skills' and (
                 missing or contexts.intersection({'aspiration','theory'})

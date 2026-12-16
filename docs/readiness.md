@@ -12,3 +12,5 @@
 6. Guard discovery and support verified manual form completion.
 7. Exercise regressions and compare against Sol.
 8. Document release gates and rollout.
+
+Phases 2 and 3. Direct writer and reviewer use the exact IDs exercised by the owner. Matching and classic defaults are unchanged. Connected activity hints group source IDs by entry, context and theme, with overlapping facets. They do not prove project identity, seniority or duration. Original IDs remain authoritative. 163 legacy tests passed after ranking changes.

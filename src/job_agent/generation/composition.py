@@ -57,7 +57,8 @@ def supplement(plan,ev,work,guide):
 CATEGORIES = [
     ('Mobile',r'flutter|dart|firebase|swift|kotlin|android|ios|react native|testflight|expo|sqflite'),
     ('Frontend',r'react|angular|typescript|javascript|css|html|vue|inertia|vite|tailwind'),
-    ('Testing',r'playwright|pytest|selenium|testing|maestro|cypress|jest'),
+    ('Browser automation',r'playwright'),
+    ('Testing',r'pytest|selenium|testing|maestro|cypress|jest'),
     ('Cloud & DevOps',r'aws|amazon|azure|gcp|docker|kubernetes|proxmox|linux|github|ci/cd|terraform|nexus|git|ansible|cloudfront'),
     ('Databases',r'sql|postgres|mysql|redis'),
     ('Data & ML',r'pytorch|tensorflow|dvc|pandas|numpy|llm|nlp|rdf|sparql'),
