@@ -266,7 +266,7 @@ def _revise(client,folder,job,profile,contact,v,strategy,full,context,settings,c
                 decision['notes'].insert(0,'Profilo omesso. Riscrivilo usando solo le attività documentate.')
                 decision['target']='cv' if decision['target']=='cv' else 'both'
                 soft=True
-            result=quality.evaluate(decision,checks)
+            result=quality.evaluate(decision,checks,issues)
             result['profile_omitted']=omitted
             history.append(result)
             reviews.append(dict(decision,quality=result,mode=mode,applied=applied,tracked=edits,local=issues,copy_editor=style))
@@ -275,7 +275,7 @@ def _revise(client,folder,job,profile,contact,v,strategy,full,context,settings,c
             if not result['blocked'] and score>=80:
                 files={key:(folder/key).read_bytes() for key in ('CV.md','CV.pdf','Evidence.json',
                        'CV_coverage.json',name+'.txt',name+'.pdf')}
-                valid.append((attempt,files,draft,score>=90 and credible and not pending and not soft))
+                valid.append((attempt,files,draft,score>=90 and credible and not pending and not soft and not result["manual"]))
                 if valid[-1][-1]:
                     stop='Obiettivo raggiunto'
                     break
@@ -286,8 +286,9 @@ def _revise(client,folder,job,profile,contact,v,strategy,full,context,settings,c
             rewrite_letter = result['target'] != 'cv'
             corrections = [*decision['notes'],*(m['reason'] for m in result['metrics'] if m['score']<90)]
             context = dict(context,edits=pending,previous=draft,corrections=corrections)
-        valid.sort(key=lambda t:(t[3],not history[t[0]]['profile_omitted'],history[t[0]]['score']),reverse=True)
+        valid.sort(key=lambda t:(t[3],not history[t[0]]['manual'],not history[t[0]]['profile_omitted'],history[t[0]]['score']),reverse=True)
         if (settings.get('pairwise',True) and len(valid)>1 and valid[0][3]==valid[1][3]
+                and history[valid[0][0]]['manual']==history[valid[1][0]]['manual']
                 and not any(history[t[0]]['profile_omitted'] for t in valid[:2])
                 and valid[0][2]!=valid[1][2]):
             if revision.prefer(recruiter[2],client,full,valid[0][2],valid[1][2],votes)==1:
@@ -296,18 +297,19 @@ def _revise(client,folder,job,profile,contact,v,strategy,full,context,settings,c
         if not valid:
             raise
         stop=str(exc) if isinstance(exc,DraftBudgetExceeded) else f'Revisione interrotta ({type(exc).__name__})'
-        valid.sort(key=lambda t:(t[3],not history[t[0]]['profile_omitted'],history[t[0]]['score']),reverse=True)
+        valid.sort(key=lambda t:(t[3],not history[t[0]]['manual'],not history[t[0]]['profile_omitted'],history[t[0]]['score']),reverse=True)
     selected=valid[0][0] if valid else len(history)-1
     if valid:
         revision.restore(folder,valid[0][1])
         if history[selected]['profile_omitted']:
             history[selected]['label']='Profilo omesso per mancanza di riscontri, verifica manuale'
-        elif not valid[0][3]:
+        elif not valid[0][3] and not history[selected]['manual']:
             history[selected]['label']='Obiettivo non raggiunto, verifica manuale'
     quality.save(folder,history,selected,chosen=selected+1,stop=stop,
                  elapsed=round(perf_counter()-started,2),calls=calls['count'],
                  usd=None if calls['unknown'] else round(calls['spent'],6),
-                 methods=[dict(mode=r['mode'],applied=r['applied'],blocked=r['quality']['blocked']) for r in reviews],
+                 methods=[dict(mode=r['mode'],applied=r['applied'],blocked=r['quality']['blocked'],
+                               reasons=r['quality']['reasons'],manual=r['quality']['manual']) for r in reviews],
                  edits=[r['tracked'] for r in reviews],feedback=[r['notes'] for r in reviews],votes=votes)
     report=dict(strategy=strategy,reviews=reviews,chosen=selected+1,votes=votes,
                 recruiter=recruiter[:2],copy_editor=editor[:2])
@@ -315,8 +317,8 @@ def _revise(client,folder,job,profile,contact,v,strategy,full,context,settings,c
     if valid:
         return (folder/'CV.md').read_text(), name
     target = {'letter':'Lettera','cv':'CV','both':'CV e lettera'}[decision['target']]
-    notes = ' | '.join(dict.fromkeys([*(msg for _,_,msg in issues),*corrections])) or 'Nessuna motivazione fornita'
-    raise ReviewFailure(f'Revisione non superata. Qualità {result['score']}/100 · {target} · {notes} · {folder / "Editorial.json"}')
+    notes=' | '.join(result['reasons']) or 'Qualità sotto la soglia di 80/100'
+    raise ReviewFailure(f"Revisione non superata. {result['score']}/100 · {target} · {notes} · {folder / 'Editorial.json'}")
 
 
 def run(db,row,profile,prefs,contact,*,assess_only=False):

@@ -167,6 +167,19 @@ def repair_bullets(plan, ev, guide):
     return dict(plan,bullets=bullets)
 
 
+def deduplicate_profile(plan):
+    """Remove only complete repeated sentences, preserving evidence IDs."""
+    text=plan['profile']['text']
+    seen=set()
+    kept=[]
+    for sentence in re.split(r'(?<=[.!?])\s+',text.strip()):
+        key=' '.join(sentence.casefold().split())
+        if key not in seen:
+            kept.append(sentence)
+        seen.add(key)
+    return dict(plan,profile=dict(plan['profile'],text=' '.join(kept)))
+
+
 def generate(cv,job,v,contact,folder,*,fresh=False,editorial=None):
     lines,groups,ev,work=parse(cv)
     payload=dict(title=job['title'],company=job['company'],job=job['description'],evidence=ev,
@@ -230,7 +243,7 @@ the most relevant bullet first per employer. Style and previous drafts are not e
                 plan=selection.enrich(plan,ev,guide)
                 plan=composition.supplement(plan,ev,work,guide)
             plan=complete_recent(plan,ev,required,query+' '+job['description'][:1200])
-            plan=clean_employers(plan,ev,groups)
+            plan=deduplicate_profile(clean_employers(plan,ev,groups))
             summary,skills,chosen,audit=check(plan,ev,work)
             break
         except ValueError as exc:
