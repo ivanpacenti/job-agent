@@ -15,7 +15,10 @@ pilot and staging scope. No invented outcomes, production claims or qualificatio
 Write a short natural profile. Prioritize a specific user problem and what the
 candidate built. Order bullets by role relevance within each employer. Use the
 provided IDs for every CV claim. Cite actual bullet IDs from one job or project
-per bullet. Include each required employer. Use exact skill names from evidence.
+per bullet. required_employers maps heading IDs to allowed activity IDs.
+Include a concrete activity for each required employer, citing only its activity
+IDs. Never output headings, job titles or dates as bullets. They are rendered
+automatically. Use one exact skill name per skills item.
 Aim for a readable single page. Avoid repeated tools, stock phrases and disclaimers.
 Write the letter body only, without greeting or signature. Mention the hiring
 company and role. Explain a concrete example and why this team's work matters to
@@ -39,16 +42,49 @@ def write(client,folder,job,profile,contact,v,full,settings,writer,judge,review_
         draft_calls.reset(token)
 
 
+def _activities(plan, ev, groups, required, query):
+    """Remove redundant headings and retain only activity citations for each job."""
+    import re
+
+    def key(text):
+        return re.findall(r'\w+', text.casefold())
+
+    headings = {}
+    for owner, group in groups.items():
+        if group['kind'] in ('work', 'project'):
+            headings[owner] = [key(group['title']), key(' '.join([group['title'], *group['meta']]))]
+    bullets = []
+    removed = set()
+    for item in plan['bullets']:
+        refs = item['sources']
+        owners = {ev.get(ref, {}).get('entry') for ref in refs}
+        if len(owners) == 1:
+            owner = next(iter(owners))
+            if owner in headings:
+                if key(item['text']) in headings[owner]:
+                    removed.add(owner)
+                    continue
+                activities = [ref for ref in refs if ev[ref]['bullet']]
+                if activities:
+                    item = dict(item, sources=activities)
+        bullets.append(item)
+    clean = dict(plan, bullets=bullets)
+    restore = {k: required[k] for k in removed if k in required}
+    return cv.complete_recent(clean, ev, restore, query) if restore else clean
+
+
 def generate(client,folder,job,profile,contact,v,full,writer,judge,review_prompt,schema,failure,started,calls):
     folder.mkdir(parents=True,exist_ok=True)
-    _,_,ev,work=cv.parse(profile)
-    required=[k for k in work[:2] if any(r['entry']==k and r['bullet'] for r in ev.values())]
+    _,groups,ev,work=cv.parse(profile)
+    required={k:[ref for ref,r in ev.items() if r['entry']==k and r['bullet']] for k in work[:2]}
+    required={k:refs for k,refs in required.items() if refs}
     payload=dict(full,required_employers=required)
     history,methods,reviews,errors=[],[],[],[]
     for attempt in range(2):
         pair=writer[2](client,PROMPT,PAIR,payload)
         try:
-            md,pdf=cv.generate(profile,job,v,contact,folder,fresh=True,supplied=pair['cv'])
+            plan = _activities(pair['cv'], ev, groups, required, job['description'])
+            md,pdf=cv.generate(profile,job,v,contact,folder,fresh=True,supplied=plan)
             (folder/'CV.md').write_text(md)
             (folder/'CV.pdf').write_bytes(pdf)
             name=letter.write_letter(v.get('checklist',[]),job,md,profile,folder,fresh=True,
