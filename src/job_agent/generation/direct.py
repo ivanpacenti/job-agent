@@ -61,7 +61,7 @@ def write(client,folder,job,profile,contact,v,full,settings,writer,judge,review_
     identity=assurance.digest([job,profile,contact,full,writer[:2],judge[:2],PROMPT,review_prompt])
     session=assurance.Session(settings.get('resume',folder/'.cache')/identity,folder,calls)
     assurance.save(folder/'Source.json',dict(job=job,profile_version=assurance.digest(profile),
-        evidence_version=assurance.digest(full['evidence']),identity=identity,
+        evidence_version=assurance.digest(full['evidence']),identity=identity,deadline=settings.get('deadline'),
         models=[writer[:2],judge[:2]],threshold=threshold))
     token=draft_calls.set(calls)
     try:

@@ -1,5 +1,7 @@
 """Operations on local application snapshots. No external submissions."""
 import hashlib
+import fcntl
+from . import approval
 import json
 import shutil
 import tempfile
@@ -17,7 +19,18 @@ def require(root,ident):
     return dest
 
 def submitted(root,ident):
+    with (root/'.submission.lock').open('a') as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX)
+        _record(root,ident)
+
+
+def _record(root,ident):
     dest=require(root,ident)
+    identifiers=approval.job_keys(dest)
+    approval.unsent(root,identifiers)
+    token=None
+    if (dest/'internal/Source.json').exists():
+        token=approval.require_approval(dest)
     now=datetime.now().astimezone()
     active=(dest/'.active').resolve(strict=True)
     if not any((active/'current').glob('*_CV.pdf')):
@@ -29,7 +42,10 @@ def submitted(root,ident):
         shutil.copytree(active/'current',snapshot)
         files={p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in snapshot.glob('*.pdf')}
         (snapshot/'receipt.json').write_text(json.dumps(dict(recorded_at=now.isoformat(),
-            version=active.name,sha256=files),indent=2))
+            version=active.name,sha256=files,identifiers=sorted(identifiers),approval=token,state='SUBMITTED'),indent=2))
+        if token and (approval.require_approval(dest)!=token or
+                      files!={p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in (active/'current').glob('*.pdf')}):
+            raise ValueError('Versione cambiata durante la registrazione')
         snapshot.rename(target)
     print('Registrazione manuale. Nessun invio esterno.',target)
 
@@ -38,6 +54,12 @@ def status(root):
         ident=(dest/'.job-id').read_text().strip()
         sent=sorted((dest/'submitted').glob('*/receipt.json'))
         state='bozza'
+        if (dest/'decision.json').exists() and not sent:
+            try:
+                approval.require_approval(dest)
+                state='approvata'
+            except ValueError:
+                state='rifiutata o da verificare'
         if sent:
             data=json.loads(sent[-1].read_text())
             state='invio registrato '+data['recorded_at'][:10]

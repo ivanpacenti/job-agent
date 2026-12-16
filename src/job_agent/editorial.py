@@ -325,11 +325,23 @@ def _revise(client,folder,job,profile,contact,v,strategy,full,context,settings,c
     raise ReviewFailure(f"Revisione non superata. {result['score']}/100 · {target} · {notes} · {folder / 'Editorial.json'}")
 
 
-def run(db,row,profile,prefs,contact,*,assess_only=False,direct_mode=False):
+def run(db,row,profile,prefs,contact,*,assess_only=False,direct_mode=False,regenerate=False):
     from .persistence.reviews import cached
     from .persistence.archive import publish
     from .generation.dossier import folder_for,dossier,audits
     job = dict(row)
+    from .services import approval
+    approval.check_job(job)
+    if not assess_only:
+        approval.unsent(ROOT/'applications',approval.keys(job,job['description']))
+    if direct_mode and not assess_only and not regenerate:
+        from .persistence.archive import locate
+        existing=locate(ROOT/'applications',job['id'])
+        if existing and (existing/'internal/Source.json').exists():
+            stored=json.loads((existing/'internal/Source.json').read_text())
+            if stored.get('job')==job and stored.get('profile_version')==approval.digest(profile):
+                approval.review(ROOT/'applications',job,profile)
+                return 'Versione già disponibile'
     v = cached(db,row,profile,prefs) or dict(requirements=[],checklist=[],flags=[])
     if v.get('deadline_iso') and v['deadline_iso']<date.today().isoformat():
         raise ValueError('Scadenza superata')
@@ -347,7 +359,7 @@ def run(db,row,profile,prefs,contact,*,assess_only=False,direct_mode=False):
         if direct_mode:
             from .generation import direct
             direct.write(client,folder,job,profile,contact,v,source(job,profile,prefs,style),
-                         dict(SETTINGS.get('direct',{}),resume=ROOT/'data/direct-recovery'),gateway('direct_writer' if SETTINGS.get('direct_writer') else 'cv'),
+                         dict(SETTINGS.get('direct',{}),deadline=strategy.get('deadline') or v.get('deadline_iso'),resume=ROOT/'data/direct-recovery'),gateway('direct_writer' if SETTINGS.get('direct_writer') else 'cv'),
                          gateway('direct_reviewer' if SETTINGS.get('direct_reviewer') else 'recruiter' if SETTINGS.get('recruiter') else 'editorial'),
                          EDITOR,REVIEW,ReviewFailure)
         else:

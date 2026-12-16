@@ -63,6 +63,9 @@ def perform(action, ident):
             return 'Vista aggiornata'
         output = ROOT/'applications'
         if action == 'submitted':
+            if (tracking.require(output,ident)/'internal/Source.json').exists():
+                from .approval import review
+                review(output,dict(row),profile()[0])
             tracking.submitted(output,ident)
             return 'Registrazione locale completata'
         if row['fetch_status']!='retrieved' or not (row['description'] or '').strip():
@@ -84,7 +87,7 @@ def perform(action, ident):
             raise ValueError('Completa i contatti in profile/profile.json')
         if action in ('direct','draft7'):
             from job_agent.editorial import run
-            return run(db,row,cv,prefs,contact,direct_mode=action=="direct")
+            return run(db,row,cv,prefs,contact,direct_mode=action=="direct",regenerate=True)
         prepare(db,ident,cv,prefs,contact,output,letter=True,refresh=True,fresh=action=='fresh')
         return 'Nuova versione salvata'
 

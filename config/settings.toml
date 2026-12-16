@@ -40,3 +40,8 @@ model = "gpt-6.2-sol"
 [direct_reviewer]
 provider = "openai"
 model = "gpt-6.1-terra"
+
+[discovery]
+feed_ttl_seconds = 1800
+cooldown_seconds = 3600
+search_retry_seconds = 86400

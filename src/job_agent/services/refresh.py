@@ -8,7 +8,8 @@ import os
 import time
 import httpx
 
-from job_agent.config import ROOT
+from job_agent.config import ROOT, SETTINGS
+from job_agent.ingestion.feed_cache import FeedCache
 from job_agent.persistence.database import connect
 from job_agent.persistence.jobs import save
 from job_agent.persistence.reviews import cached, profile
@@ -30,7 +31,9 @@ def batch_error(ident, stage, exc):
 
 
 def discover(client,boards,errors):
-    return ashby(client,{**boards,'spaak':'Spaak'}) + collect(client,errors)
+    feeds=FeedCache(client,ROOT/'data/feed-cache',SETTINGS.get('discovery',{}))
+    entries=ashby(feeds,{**boards,'spaak':'Spaak'}) + collect(feeds,errors)
+    return list({row[0]:row for row in entries}.values())
 
 
 def selection(db,hidden,cv,prefs,*,v7=False):
@@ -192,18 +195,19 @@ def diagnosis(job, past):
         return 'Valutazione mancante o non aggiornata',None
     if not all((job[k] or '').strip() not in ('','?') for k in ('company','title')):
         return 'Azienda o titolo assente',None
+    delay=max(1,int(SETTINGS.get('discovery',{}).get('search_retry_seconds',86400)))
     ts,r = past.get(str(job['id']),(0,{}))
-    if r.get('status')=='review' and ts and ts+86400<=time.time():
+    if r.get('status')=='review' and ts and ts+delay<=time.time():
         return '',None
     if r.get('status')=='review' and not usable(job,r):
-        return 'Fonte non valida. Nuova ricerca disponibile dopo 24 ore',None
+        return 'Fonte non valida. Nuova ricerca disponibile dopo la pausa configurata',None
     if r.get('status')=='review':
         if (job['title']==r.get('title') and job['company']==r.get('company')
                 and r.get('description') and r.get('url') and str(job['id'])==str(r.get('id'))):
             return 'Importazione automatica al prossimo aggiornamento',dict(url=r['url'],text=r['description'])
         return 'Corrispondenza da ricontrollare',None
-    if ts and ts+86400>time.time():
-        return 'Ultima ricerca senza conferma. Riprova dopo 24 ore',None
+    if ts and ts+delay>time.time():
+        return 'Ultima ricerca senza conferma. Riprova dopo la pausa configurata',None
     return '',None
 
 
