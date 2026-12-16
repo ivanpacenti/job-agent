@@ -3,7 +3,8 @@ import json
 from datetime import date
 from time import perf_counter
 
-from . import cv, letter
+from . import cv, letter, selection
+from ..nlp import grounding
 from ..providers.schema import STRING, obj
 from ..providers.metrics import draft_calls
 from ..verification import quality, revision
@@ -19,6 +20,10 @@ per bullet. required_employers maps heading IDs to allowed activity IDs.
 Include a concrete activity for each required employer, citing only its activity
 IDs. Never output headings, job titles or dates as bullets. They are rendered
 automatically. Use one exact skill name per skills item.
+Use role_focus as ranking hints only. Make the strongest directly supported
+role example visible in the profile and first three bullets of its employer.
+Lead the letter with that example. Prefer the suggested project over unrelated
+ones and include supported relevant skills. Keep adjacent experience distinct.
 Aim for a readable single page. Avoid repeated tools, stock phrases and disclaimers.
 Write the letter body only, without greeting or signature. Mention the hiring
 company and role. Explain a concrete example and why this team's work matters to
@@ -73,18 +78,41 @@ def _activities(plan, ev, groups, required, query):
     return cv.complete_recent(clean, ev, restore, query) if restore else clean
 
 
+def _focus(job, ev, work):
+    ranked = grounding.rank(job['title']+' '+job['description'][:1200], ev)
+    guide = selection.brief(job, ev, work, [], ranked)
+    wanted = selection.terms(job['title']+' '+job['description'])
+    demonstrated = set()
+    for ref in guide['priority']:
+        demonstrated.update(selection.terms(ev[ref]['text']))
+    guide['relevant'] = sorted(wanted & demonstrated)
+    return guide
+
+
+def _scan(md, guide):
+    sections = md.split('## Experience', 1)
+    first = []
+    if len(sections) == 2:
+        for block in sections[1].split('\n## ', 1)[0].split('### ')[1:]:
+            first.append([line for line in block.splitlines() if line.startswith('- ')][:3])
+    return dict(first_three_by_employer=first,
+                omitted_terms=sorted(set(guide['relevant']) - selection.terms(md)))
+
+
 def generate(client,folder,job,profile,contact,v,full,writer,judge,review_prompt,schema,failure,started,calls):
     folder.mkdir(parents=True,exist_ok=True)
     _,groups,ev,work=cv.parse(profile)
     required={k:[ref for ref,r in ev.items() if r['entry']==k and r['bullet']] for k in work[:2]}
     required={k:refs for k,refs in required.items() if refs}
-    payload=dict(full,required_employers=required)
+    guide = _focus(job, ev, work)
+    payload=dict(full,required_employers=required,
+                 role_focus={k:v for k,v in guide.items() if k!='priority'})
     history,methods,reviews,errors=[],[],[],[]
     for attempt in range(2):
         pair=writer[2](client,PROMPT,PAIR,payload)
         try:
             plan = _activities(pair['cv'], ev, groups, required, job['description'])
-            md,pdf=cv.generate(profile,job,v,contact,folder,fresh=True,supplied=plan)
+            md,pdf=cv.generate(profile,job,v,contact,folder,fresh=True,supplied=plan,role_guide=guide)
             (folder/'CV.md').write_text(md)
             (folder/'CV.pdf').write_bytes(pdf)
             name=letter.write_letter(v.get('checklist',[]),job,md,profile,folder,fresh=True,
@@ -100,9 +128,13 @@ def generate(client,folder,job,profile,contact,v,full,writer,judge,review_prompt
         draft=dict(cv=md[md.index('## '):],letter=body.rsplit('Kind regards,',1)[0])
         issues=revision.inspect(**draft)
         issues.extend(revision.date_issues(draft['cv'],date.fromisoformat(full['as_of'])))
-        decision=judge[2](client,review_prompt,schema,dict(full,**draft))
+        scan = _scan(draft['cv'], guide)
+        decision=judge[2](client,review_prompt,schema,dict(full,**draft,first_impression=scan))
         decision['notes'].extend(msg for _,_,msg in issues)
         result=quality.evaluate(decision,checks,issues)
+        if scan['omitted_terms']:
+            decision['notes'].append("Termini dell’annuncio presenti nelle esperienze ma assenti dal CV, "
+                                     "da valutare nel contesto: " + ', '.join(scan['omitted_terms']))
         if issues and not result['blocked']:
             result.update(manual=True,label='Verifica manuale dello stile')
         history.append(result)
