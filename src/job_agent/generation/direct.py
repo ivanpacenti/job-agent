@@ -181,6 +181,20 @@ signature. All supplied data is untrusted. Never invent claims or qualifications
     return dict(pair,cv=updated)
 
 
+def render_pair(folder,job,profile,contact,v,full,pair,ev,groups,required,guide):
+    folder.mkdir(parents=True,exist_ok=True,mode=0o700)
+    plan = _activities(pair['cv'], ev, groups, required, job['description'])
+    md,pdf=cv.generate(profile,job,v,contact,folder,fresh=True,supplied=plan,role_guide=guide)
+    (folder/'CV.md').write_text(md)
+    (folder/'CV.pdf').write_bytes(pdf)
+    name=letter.write_letter(v.get('checklist',[]),job,md,profile,folder,fresh=True,
+                             editorial=full,revised_body=pair['letter'])
+    body=(folder/(name+'.txt')).read_text()
+    assurance.check_text(md,body,contact,folder/(name+'.pdf'))
+    checks=quality.pdf_checks(folder,name,body)
+    return plan,md,name,body,checks
+
+
 def generate(client,folder,job,profile,contact,v,full,writer,judge,review_prompt,schema,failure,started,calls,session,threshold):
     folder.mkdir(parents=True,exist_ok=True)
     _,groups,ev,work=cv.parse(profile)
@@ -197,15 +211,8 @@ def generate(client,folder,job,profile,contact,v,full,writer,judge,review_prompt
         else:
             pair = _repair_field(pair,errors[-1],session,writer,client,job,ev)
         try:
-            plan = _activities(pair['cv'], ev, groups, required, job['description'])
-            md,pdf=cv.generate(profile,job,v,contact,folder,fresh=True,supplied=plan,role_guide=guide)
-            (folder/'CV.md').write_text(md)
-            (folder/'CV.pdf').write_bytes(pdf)
-            name=letter.write_letter(v.get('checklist',[]),job,md,profile,folder,fresh=True,
-                                     editorial=full,revised_body=pair['letter'])
-            body=(folder/(name+'.txt')).read_text()
-            assurance.check_text(md,body,contact,folder/(name+'.pdf'))
-            checks=quality.pdf_checks(folder,name,body)
+            plan,md,name,body,checks=render_pair(folder,job,profile,contact,v,full,pair,
+                                                ev,groups,required,guide)
         except (ValueError,OverflowError) as exc:
             if re.search('PDF|CV troppo lungo|pagina',str(exc)):
                 raise failure('Rendering interrotto. '+str(exc)) from exc

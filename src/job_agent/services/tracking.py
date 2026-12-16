@@ -29,7 +29,7 @@ def _record(root,ident):
     identifiers=approval.job_keys(dest)
     approval.unsent(root,identifiers)
     token=None
-    if (dest/'internal/Source.json').exists():
+    if any((dest/'internal'/name).exists() for name in ('Source.json','Quality.json')):
         token=approval.require_approval(dest)
     now=datetime.now().astimezone()
     active=(dest/'.active').resolve(strict=True)

@@ -134,7 +134,7 @@ def check(plan,ev,work,*,omit_profile=False,drop_skills=False):
             if not text or not refs or any(k not in ev for k in refs):
                 raise ValueError('Prova mancante: '+text[:70])
             proof=' '.join(ev[k]['text'] for k in refs)
-            missing=grounding.gaps(text,proof)+sorted(technologies(text)-technologies(proof))
+            missing=grounding.gaps(accomplishments.affirmative(text,proof),proof)+sorted(technologies(text)-technologies(proof))
             if kind == 'profile' and missing == ['ci/cd']:
                 if 'ci/cd' in technologies(_ci_proof(proof)):
                     missing = []

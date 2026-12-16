@@ -63,7 +63,7 @@ def perform(action, ident):
             return 'Vista aggiornata'
         output = ROOT/'applications'
         if action == 'submitted':
-            if (tracking.require(output,ident)/'internal/Source.json').exists():
+            if any((tracking.require(output,ident)/'internal'/name).exists() for name in ('Source.json','Quality.json')):
                 from .approval import review
                 review(output,dict(row),profile()[0])
             tracking.submitted(output,ident)

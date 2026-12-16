@@ -84,6 +84,8 @@ def prioritize(guide: dict, ev: dict, title: str) -> None:
 
 
 def scope(text: str, proof: str) -> None:
+    text = affirmative(text,proof)
+    proof = affirmative(proof,proof)
     for pattern in (r'led|managed a team', r'independently|solely', r'expert|expertise',
                     r'commercial(?:ly)?|publicly launched', r'owned|ownership',
                     r'senior|principal', r'production'):
@@ -99,3 +101,15 @@ def scope(text: str, proof: str) -> None:
         raise ValueError('Specificare staging per Kubernetes')
     if 'react native' in terms(text) and 'react native' not in terms(proof):
         raise ValueError('React Native non dimostrato')
+
+
+def affirmative(text: str, proof: str) -> str:
+    """Exclude only explicit non-release clauses, never a following positive claim."""
+    if not matches(r'partial(?:ly)?|pilot|prototype|unfinished|not launched|never launched|not released|before (?:commercial )?launch|no commercial launch|did not launch', proof):
+        return text
+    return re.sub(
+        r'\b(?:(?:was |has |had )?(?:not|never) (?:been )?(?:commercially |publicly )?(?:launched|released)'
+        r'|(?:did not|never) launch(?: commercially)?'
+        r'|(?:without (?:a )?|no |prior to |before (?:a )?)(?:commercial|public) (?:launch|release)'
+        r'|(?:did not|never) (?:reach|go into) (?:commercial launch|production))\b',
+        '',text,flags=re.I)

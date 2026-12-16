@@ -78,3 +78,13 @@ Baseline Sol mean USD 0.065265 per attempted job and 2.67 calls. New live qualit
 - compare_direct.py, readiness_benchmark.py, tests/test_editorial.py and tests/test_readiness.py implement evaluation and regression cases.
 
 Future work in priority order: evaluate correction precision on independently labeled job/profile pairs, extend verified form adapters with portal-specific tests, measure interview outcomes by role over a longer interval.
+
+### Compatibility with earlier direct drafts
+
+When Source.json and Run.json are absent, approval checks the original direct Quality.json, Job.json and full description, CV_coverage.json profile hash, Evidence.json citations and archived PDF text against the underlying CV and letter. No metadata is backfilled. If anything is missing or stale, regenerate through the dashboard. Historical approval does not mean the latest reviewer has validated the content. Recheck all facts.
+
+To inspect the original Sol output locally after a failed benchmark:
+
+    uv run python -m job_agent.replay_direct data/direct-comparison/20261216-160058-347508
+
+Only the original joint draft is replayed. No API call, submission or promotion occurs. Outputs in data/local-replay are diagnostics only.

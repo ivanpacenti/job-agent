@@ -209,11 +209,38 @@ Expected completion: December 2027"""
             self.assertEqual(result['calls'],2)
             self.assertEqual(result['usd'],.045)
             path=root/'7/gpt-6.2-sol'
+            from job_agent.replay_direct import replay
+            replay(path/'Run.json',root/'offline',text,dict(email='fixture@example.org',phone='+4512345678'))
+            self.assertTrue((root/'offline/CV.pdf').is_file())
             dossier(path,job,{},datetime.now().astimezone())
             publish(root/'apps',path,job,text,{})
+            # Simulate the archived direct format predating Run.json and Source.json.
+            for filename in ('Source.json','Run.json'):
+                (path/filename).unlink()
+            legacy=root/'legacy'
+            publish(legacy,path,job,text,{})
+            old,old_token=approval.review(legacy,job,text)
+            self.assertFalse((old/'internal/Source.json').exists())
+            with self.assertRaises(ValueError):
+                approval.review(legacy,job,text+' changed')
+            with self.assertRaises(ValueError):
+                approval.review(legacy,dict(job,title='Other'),text)
+            approval.decide(old,old_token,True)
+            approval.require_approval(old)
             dest,token=approval.review(root/'apps',job,text)
             approval.decide(dest,token,True)
             approval.require_approval(dest)
             next((dest/'current').glob('*_CV.pdf')).write_bytes(b'changed')
             with self.assertRaises(ValueError):
                 approval.require_approval(dest)
+
+
+class Launch(unittest.TestCase):
+    def test_explicit_non_release(self):
+        proof='The project had a partial deployment and was never commercially launched.'
+        for phrase in ('was never commercially launched','stopped before commercial launch',
+                       'was not commercially released','did not reach production'):
+            ac.scope('The project '+phrase+'.',proof)
+        for claim in ('Commercially released the platform.', 'Was not commercially launched but later released to production.'):
+            with self.assertRaises(ValueError):
+                ac.scope(claim,proof)

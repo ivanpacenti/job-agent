@@ -56,6 +56,8 @@ def main():
     cv,_=profile()
     dest,token=approval.review(ROOT/'applications',job,cv)
     version=approval.active(dest)
+    if not (version/'internal/Source.json').exists():
+        print('Bozza storica verificata dai file archiviati. Controlla i PDF prima di approvare.')
     print(job['company'],job['title'],version.name,token)
     for path in sorted((version/'current').glob('*.pdf')):
         print(path)
@@ -86,4 +88,7 @@ def main():
 
 
 if __name__=='__main__':
-    main()
+    try:
+        main()
+    except (OSError,ValueError,KeyError,sqlite3.Error) as exc:
+        raise SystemExit(f'Approvazione interrotta: {exc}') from None
