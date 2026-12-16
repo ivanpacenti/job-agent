@@ -99,12 +99,33 @@ def _profile_ci_source(refs, ev):
             return key
 
 
+def _individual_skills(items):
+    """Split lists only at top level, preserving CI/CD and parenthetical names."""
+    for item in items:
+        text = public_text(item['text'])
+        start = depth = 0
+        parts = []
+        for i, char in enumerate(text):
+            if char == '(':
+                depth += 1
+            elif char == ')':
+                depth = max(0, depth - 1)
+            elif not depth and char in ',;':
+                parts.append(text[start:i].strip())
+                start = i + 1
+        parts.append(text[start:].strip())
+        for part in filter(None, parts):
+            yield dict(item, text=part)
+        if not any(parts):
+            raise ValueError('Competenza vuota')
+
+
 def check(plan,ev,work,*,omit_profile=False,drop_skills=False):
     validate(plan,SCHEMA)
     skills=[]
     chosen={}
     audit=[]
-    for kind,items in [('profile',[plan['profile']]),('skills',plan['skills']),('bullets',plan['bullets'])]:
+    for kind,items in [('profile',[plan['profile']]),('skills',_individual_skills(plan['skills'])),('bullets',plan['bullets'])]:
         if omit_profile and kind=='profile':
             continue
         for item in items:
@@ -273,7 +294,7 @@ the most relevant bullet first per employer. Style and previous drafts are not e
                     plan=composition.supplement(plan,ev,work,guide)
                 plan=complete_recent(plan,ev,required,query+' '+job['description'][:1200])
             plan=deduplicate_profile(clean_employers(plan,ev,groups))
-            summary,skills,chosen,audit=check(plan,ev,work)
+            summary,skills,chosen,audit=check(plan,ev,work,drop_skills=supplied is not None)
             break
         except ValueError as exc:
             if supplied is not None:
