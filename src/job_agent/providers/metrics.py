@@ -11,7 +11,8 @@ batch_client = ContextVar('batch_client',default=None)
 
 
 # Standard USD per million tokens, uncached input / cached input / output.
-RATES = {'gpt-5.4-mini': (.75, .075, 4.5), 'gpt-5.4': (2.5, .25, 15)}
+RATES = {'gpt-6.2-sol': (2., .10, 10.), 'gpt-6.1-terra': (1., .05, 5.),
+         'gpt-5.4-mini': (.75, .075, 4.5), 'gpt-5.4': (2.5, .25, 15)}
 
 
 def usage(provider,model,body):
@@ -23,6 +24,8 @@ def usage(provider,model,body):
     cached=(data.get('prompt_tokens_details') or {}).get('cached_tokens',0) or 0
     cost=None
     if model in RATES and n is not None and m is not None:
+        if model.startswith('gpt-6') and n >= 272000:
+            return dict(input=n,output=m,cached=cached,estimated_usd=None)
         inp,hit,out=RATES[model]
         if model=='gpt-5.4' and n>272000:
             inp,hit,out=inp*2,hit*2,out*1.5
