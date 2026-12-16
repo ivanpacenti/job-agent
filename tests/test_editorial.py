@@ -190,6 +190,29 @@ class Editorial(unittest.TestCase):
         with self.assertRaises(editorial.ReviewFailure):
             editorial.write(None,self.root,JOB,PROFILE,'',{},V,self.plan(),'simple')
 
+    def test_style_only_fallback(self):
+        self.reviews=['revise']*3
+        self.scores=[82]*3
+        editorial.write(None,self.root,JOB,PROFILE,'',{},V,self.plan(),'simple')
+        q=json.loads((self.root/'Quality.json').read_text())
+        self.assertFalse(q['blocked'])
+        self.assertIn('manuale',q['label'])
+        self.assertGreater(len(q['attempts']),1)
+
+    def test_local_fact_veto(self):
+        d=dict(ratings={k:dict(score=95,reason='test') for k in editorial.quality.WEIGHTS},
+               verdict='revise',target='letter',notes=[])
+        q=editorial.quality.evaluate(d,{},[('letter','credibility','chronology')])
+        self.assertTrue(q['blocked'])
+        self.assertEqual(q['reasons'],['chronology'])
+
+    def test_repeated_profile_sentence(self):
+        phrase='Also built CI/CD pipelines and automated tests.'
+        p=dict(profile=dict(text='Built web interfaces. '+phrase+' '+phrase,sources=['L7']))
+        result=editorial.cv.deduplicate_profile(p)['profile']
+        self.assertEqual(result['text'],'Built web interfaces. '+phrase)
+        self.assertEqual(result['sources'],['L7'])
+
     def test_keep_best(self):
         self.reviews=['pass','pass']
         self.scores=[85,80]

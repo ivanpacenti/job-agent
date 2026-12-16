@@ -61,16 +61,24 @@ def pdf_checks(folder, name, body):
             f"spazio utilizzato {cv['utilization']:.0%}. Pagine lettera {len(pages)}.")))
 
 
-def evaluate(decision, checks):
+def evaluate(decision, checks, issues=()):
     ratings={**decision['ratings'],**checks}
     metrics=[dict(key=k,label=LABELS[k],weight=w,score=int(ratings[k]['score']),
                   reason=ratings[k]['reason']) for k,w in WEIGHTS.items()]
     if any(not 0<=m['score']<=100 for m in metrics):
         raise ValueError('Voto di revisione fuori scala')
     score=sum(m['score']*m['weight'] for m in metrics)//100
-    blocked=decision['verdict']!='pass' or int(ratings['credibility']['score'])<70
+    reasons=[msg for _,key,msg in issues if key=='credibility']
+    if decision['verdict']=='unsupported':
+        reasons.append('Affermazione senza riscontro. '+next(iter(decision['notes']),ratings['credibility']['reason']))
+    if int(ratings['credibility']['score'])<70:
+        reasons.append('Credibilità sotto 70. '+ratings['credibility']['reason'])
+    blocked=bool(reasons)
+    manual=decision['verdict']=='revise'
     if blocked:
         label='Revisione obbligatoria'
+    elif manual:
+        label='Correzioni richieste, verifica manuale'
     elif score>=90:
         label='Pronta per la revisione finale'
     elif score>=80:
@@ -79,7 +87,7 @@ def evaluate(decision, checks):
         label='Revisione mirata'
     else:
         label='Rigenerazione necessaria'
-    return dict(score=score,label=label,metrics=metrics,blocked=blocked,
+    return dict(score=score,label=label,metrics=metrics,blocked=blocked,manual=manual,reasons=reasons,
                 target='both' if score<70 else decision['target'],notes=decision['notes'])
 
 
