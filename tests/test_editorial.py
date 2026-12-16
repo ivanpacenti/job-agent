@@ -49,6 +49,8 @@ class Editorial(unittest.TestCase):
                 claim=dict(text='Developed Python services.',sources=['L7'])
                 result=dict(cv=dict(profile=claim,skills=[dict(text='Python',sources=['L7'])],bullets=[claim]),
                             letter='I am applying to Example. I automated testing using Playwright.')
+                if getattr(self, 'heading_only', False):
+                    result['cv']['bullets'] = [dict(text='Company – Software Developer | 2025 – Present', sources=['L5'])]
                 if self.bad_profile and 'correction' not in data:
                     result['cv']['profile']=dict(text='Built production services.',sources=['L7'])
             elif prompt==editorial.revision_prompt:
@@ -408,6 +410,23 @@ class Editorial(unittest.TestCase):
         with self.assertRaises(editorial.ReviewFailure):
             self.direct_run()
         self.assertFalse(list(self.root.glob('applications/*/current/*pdf')))
+
+    def test_direct_heading_only(self):
+        self.heading_only = True
+        q = self.direct_run()
+        self.assertEqual(self.asked[1][1]['required_employers'], {'L5': ['L7', 'L8']})
+        self.assertEqual([p for p,d in self.asked].count(direct.PROMPT), 1)
+        self.assertFalse(q['local_errors'])
+        md = self.asked[-1][1]['cv']
+        self.assertEqual(md.count('Software Developer'), 1)
+        self.assertRegex(md, r'- (Developed Python services|Automated testing using Playwright)')
+
+    def test_direct_mixed_sources(self):
+        _, groups, ev, _ = direct.cv.parse(PROFILE)
+        item = dict(text='Developed Python services.', sources=['L5','L6','L7'])
+        plan = direct._activities(dict(bullets=[item]), ev, groups, {}, '')
+        self.assertEqual(plan['bullets'][0]['sources'], ['L7'])
+        self.assertEqual(item['sources'], ['L5','L6','L7'])
 
     def test_direct_local_correction(self):
         self.bad_profile=True
