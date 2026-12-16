@@ -40,3 +40,23 @@ class DirectChecks(TestCase):
                 bench.main()
                 run.assert_not_called()
             self.assertFalse((root/'applications').exists())
+
+    def test_partial_targets_and_explicit_ids(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)/'jobs.db'
+            db = sqlite3.connect(path)
+            db.execute('create table jobs(id text, company text,title text,description text)')
+            db.executemany('insert into jobs values(?,?,?,?)', [
+                ('1',' Teton ','Software  Engineer (Frontend)','React'),
+                ('2','Teton','Software Engineer (Mobile)','Flutter'),
+                ('3','Pandektes','Platform Engineer','  '),
+                ('4','Pandektes','Senior Platform Engineer','Cloud')])
+            db.commit()
+            self.assertEqual([r['id'] for r in bench.jobs(path, [])], ['1','2'])
+            with self.assertRaises(SystemExit):
+                bench.jobs(path, ['1','3'])
+            db.execute("insert into jobs select '5',company,title,description from jobs where id='2'")
+            db.commit()
+            db.close()
+            self.assertEqual([r['id'] for r in bench.jobs(path, [])], ['1'])
+            self.assertEqual(bench.jobs(path, ['4'])[0]['id'], '4')
