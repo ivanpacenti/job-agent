@@ -25,3 +25,24 @@ class SkillFallback(TestCase):
         for change in (dict(skills=[claim('Git')]),dict(bullets=[claim('Built React tools.')])):
             with self.assertRaises(ValueError):
                 check(dict(self.plan,**change),self.ev,['A'],drop_skills=True,omit_profile=True)
+
+    def test_grouped_frontend_skills(self):
+        names = ['TypeScript', 'React', 'Vite', 'Tailwind CSS', 'Headless UI']
+        self.ev['L7']['text'] += ' React with TypeScript and Vite. Headless UI with Tailwind CSS.'
+        self.plan['skills'] = [claim(', '.join(names))]
+        _, skills, _, audit = check(self.plan, self.ev, ['A'])
+        self.assertEqual(skills, names)
+        self.assertEqual([a['text'] for a in audit if a['kind']=='skills'], names)
+
+    def test_grouped_partial_evidence(self):
+        self.plan['skills'] = [claim('Python, Vite; GitHub Actions')]
+        with self.assertRaises(ValueError):
+            check(self.plan, self.ev, ['A'])
+        _, skills, _, audit = check(self.plan, self.ev, ['A'], drop_skills=True)
+        self.assertEqual(skills, ['Python', 'GitHub Actions'])
+        self.assertNotIn('Vite', [a['text'] for a in audit])
+
+    def test_preserve_compound_names(self):
+        self.ev['L7']['text'] += ' CI/CD and Cloud (AWS, Azure).'
+        self.plan['skills'] = [claim('CI/CD, Cloud (AWS, Azure)')]
+        self.assertEqual(check(self.plan, self.ev, ['A'])[1], ['CI/CD', 'Cloud (AWS, Azure)'])
