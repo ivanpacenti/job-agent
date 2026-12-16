@@ -26,14 +26,31 @@ def jobs(path, ids):
     with closing(sqlite3.connect(path.as_uri()+'?mode=ro', uri=True)) as db:
         db.row_factory = sqlite3.Row
         rows = []
-        filters = [('id=?', (i,)) for i in dict.fromkeys(ids)] if ids else [
-            ('company=? COLLATE NOCASE AND title=? COLLATE NOCASE', pair) for pair in TARGETS]
-        for clause, args in filters:
-            found = db.execute('SELECT id,company,title,description FROM jobs WHERE '+clause+
-                               " AND length(trim(description))>0", args).fetchall()
-            if len(found) != 1:
-                raise SystemExit(f'{args}: {len(found)} annunci con descrizione. Specifica gli ID.')
-            rows.append(dict(found[0]))
+        if ids:
+            for ident in dict.fromkeys(ids):
+                row = db.execute('SELECT id,company,title,description FROM jobs WHERE id=?', (ident,)).fetchone()
+                if not row or not (row['description'] or '').strip():
+                    raise SystemExit(f'{ident}: annuncio assente o senza descrizione.')
+                rows.append(dict(row))
+        else:
+            def norm(value):
+                return ' '.join((value or '').casefold().split())
+
+            entries = db.execute('SELECT id,company,title,description FROM jobs').fetchall()
+            for company, title in TARGETS:
+                candidates = [r for r in entries if norm(company) in norm(r['company'])
+                              or norm(title) == norm(r['title'])]
+                found = [r for r in candidates if norm(company) == norm(r['company'])
+                         and norm(title) == norm(r['title']) and norm(r['description'])]
+                if len(found) == 1:
+                    rows.append(dict(found[0]))
+                    continue
+                print(f'Salto {company} / {title}: {len(found)} corrispondenze con descrizione.')
+                for row in candidates:
+                    state = 'con descrizione' if norm(row['description']) else 'senza descrizione'
+                    print('  ID', row['id'], row['company'], row['title'], state)
+        if not rows:
+            raise SystemExit('Nessuna offerta utilizzabile. Specifica gli ID con descrizione.')
         return rows
 
 
