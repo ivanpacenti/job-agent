@@ -50,7 +50,7 @@ button:focus-visible,a:focus-visible{outline:3px solid #5394ef;outline-offset:3p
 <main><div id="bar"><h1>Opportunità</h1><small id="cost"></small><button id="feedback">Preferenze</button><button id="mail">Importa da Apple Mail</button></div>
 <div class="actions">
 <button class="primary" id="sync">Aggiornamento completo</button>
-<button id="all7">Analizza tutte</button><button id="top7">Fino a 5 bozze</button><button id="recover">Recupera dal backup</button><button id="boards">Importa portali</button>
+<button id="all7">Analizza tutte</button><button id="top7">Fino a 5 bozze dirette</button><button id="recover">Recupera dal backup</button><button id="boards">Importa portali</button>
 <button id="web">Recupera descrizioni</button>
 <label>Soglia USD <input id="budget" type="number" min="0.01" max="100" step="0.01" value="1.00" style="min-width:0;width:95px"></label>
 <small>Per esecuzione in blocco. L’ultima chiamata può superare la soglia.</small></div>
@@ -76,6 +76,7 @@ const labels={
 all7:'Leggi le offerte complete e prepara le valutazioni mancanti?',
 top7:'Prepara e revisiona fino a cinque nuove bozze con match almeno del 50%? Nessun invio.',
 assess7:'Valuta il ruolo sul profilo completo? Possibili costi API.',
+direct:'Generare CV e lettera insieme? 2-4 chiamate a pagamento più eventuale matching. La soglia può essere superata dall’ultima chiamata. La versione precedente resta nello storico. Nessun invio.',
 draft7:'Genera e revisiona una nuova bozza con più chiamate a pagamento? Sarà la versione attiva. Le precedenti restano nello storico. Nessun invio.',
 recover:'Recupera testi verificati dai backup recenti e accetta le corrispondenze ufficiali univoche? Nessuna chiamata API a pagamento.',
 boards:'Importa le offerte dai portali pubblici senza ricerca a pagamento?',
@@ -180,7 +181,10 @@ function show(j){
   const pdf=Object.keys(j.docs).length>0
   if(!j.archived && j.status==='retrieved' && j.ad && !['Chiusa','Scaduta'].includes(j.group)){
     command('assess7','Analizza')
-    if(!j.sent)command('draft7',pdf?'Rigenera candidatura':'Genera candidatura','primary')
+    if(!j.sent){
+      command('direct',pdf?'Rigenera diretta':'Genera diretta','primary')
+      command('draft7','Generazione classica')
+    }
   }
   if(pdf&&!j.sent)command('submitted','Segna come inviata')
   if(j.archived)command('restore','Ripristina')
@@ -196,11 +200,16 @@ function show(j){
   }
   if(pdf&&j.quality){
     const q=j.quality
-    add(detail,'h3','Qualità dei documenti · '+q.score+'/100')
+    add(detail,'h3',(q.mode==='direct'?'Diretta':'Classica')+' · Qualità dei documenti · '+q.score+'/100')
     add(detail,'p',j.stale?'Valutazione della versione precedente':q.label)
     add(detail,'small','Tentativi · '+q.attempts.join(' → ')+' · Estrazione PDF verificata localmente. Nessuna certificazione ATS.')
     if(q.chosen){
       add(detail,'p','Versione scelta '+q.chosen+' · '+q.stop+' · '+q.elapsed+' s · '+q.calls+' chiamate · '+(q.usd==null?'Costo N/D':'$'+q.usd.toFixed(4)+' stimati')+' (escluso matching)')
+      if(q.previous){
+        const prev=q.previous
+        add(detail,'p','Versione precedente · '+(prev.mode==='direct'?'Diretta':'Classica')+' · '+prev.score+'/100 · '+(prev.elapsed??'?')+' s · '+(prev.calls??'?')+' chiamate · '+(typeof prev.usd==='number'?'$'+prev.usd.toFixed(4)+' stimati':'Costo N/D'))
+      }
+      if(q.local_errors?.length)panel('Correzioni locali',q.local_errors.join('\n'))
       if(q.methods)panel('Metodo di revisione',q.methods.map((m,i)=>
         'Tentativo '+(i+1)+' · '+m.mode+(m.applied.length?' · '+m.applied.join(', '):'')+
         (m.manual&&!m.blocked?' · verifica manuale':'')+(m.blocked?' · escluso · '+(m.reasons?.join(' / ')||'vedi report'):q.attempts[i]<80?' · sotto soglia':q.chosen===i+1?' · scelto':' · idoneo')).join('\n'))

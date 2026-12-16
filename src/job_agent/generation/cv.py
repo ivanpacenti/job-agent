@@ -180,7 +180,7 @@ def deduplicate_profile(plan):
     return dict(plan,profile=dict(plan['profile'],text=' '.join(kept)))
 
 
-def generate(cv,job,v,contact,folder,*,fresh=False,editorial=None):
+def generate(cv,job,v,contact,folder,*,fresh=False,editorial=None,supplied=None):
     lines,groups,ev,work=parse(cv)
     payload=dict(title=job['title'],company=job['company'],job=job['description'],evidence=ev,
                  hints=[r['label'] for r in v['requirements'] if r['esito']=='soddisfatto'])
@@ -227,7 +227,9 @@ the most relevant bullet first per employer. Style and previous drafts are not e
     profile_error=None
     repair=None
     for attempt in range(2):
-        if not fresh and file.exists():
+        if supplied is not None:
+            plan=supplied
+        elif not fresh and file.exists():
             plan=json.loads(file.read_text())
         else:
             with httpx.Client(timeout=150,trust_env=False) as client:
@@ -237,16 +239,19 @@ the most relevant bullet first per employer. Style and previous drafts are not e
                     plan=dict(plan,profile=request(client,PROFILE_REPAIR,CLAIM,repair))
         try:
             validate(plan,SCHEMA)
-            if attempt or editorial is None:
-                plan=repair_bullets(plan,ev,guide)
-            if not (editorial or {}).get('previous'):
-                plan=selection.enrich(plan,ev,guide)
-                plan=composition.supplement(plan,ev,work,guide)
-            plan=complete_recent(plan,ev,required,query+' '+job['description'][:1200])
+            if supplied is None:
+                if attempt or editorial is None:
+                    plan=repair_bullets(plan,ev,guide)
+                if not (editorial or {}).get('previous'):
+                    plan=selection.enrich(plan,ev,guide)
+                    plan=composition.supplement(plan,ev,work,guide)
+                plan=complete_recent(plan,ev,required,query+' '+job['description'][:1200])
             plan=deduplicate_profile(clean_employers(plan,ev,groups))
             summary,skills,chosen,audit=check(plan,ev,work)
             break
         except ValueError as exc:
+            if supplied is not None:
+                raise
             if attempt or (not fresh and file.exists()):
                 # Validate every remaining field again. Never publish an invalid bullet.
                 try:
@@ -268,7 +273,7 @@ the most relevant bullet first per employer. Style and previous drafts are not e
                     continue
             print('Secondo tentativo CV:',exc)
             payload['correction']=str(exc)
-    if editorial is None:
+    if editorial is None and supplied is None:
         file.write_text(json.dumps(plan,ensure_ascii=False,indent=2))
     def title(k):
         g=groups[k]
@@ -286,7 +291,7 @@ the most relevant bullet first per employer. Style and previous drafts are not e
         return label+(' | '+dates if dates else '')
     best=None
     for selected in selection.layouts(audit,ev,work,guide):
-        if (editorial or {}).get('previous'):
+        if supplied is not None or (editorial or {}).get('previous'):
             selected={k:sorted(items,key=chosen[k].index) for k,items in selected.items()}
         projects=[k for k in selected if groups[k]['kind']=='project']
         out=['# '+lines[0].strip().title(),' | '.join(str(x) for x in

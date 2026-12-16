@@ -321,7 +321,7 @@ def _revise(client,folder,job,profile,contact,v,strategy,full,context,settings,c
     raise ReviewFailure(f"Revisione non superata. {result['score']}/100 · {target} · {notes} · {folder / 'Editorial.json'}")
 
 
-def run(db,row,profile,prefs,contact,*,assess_only=False):
+def run(db,row,profile,prefs,contact,*,assess_only=False,direct_mode=False):
     from .persistence.reviews import cached
     from .persistence.archive import publish
     from .generation.dossier import folder_for,dossier,audits
@@ -340,13 +340,34 @@ def run(db,row,profile,prefs,contact,*,assess_only=False):
             raise ValueError('Il modello sconsiglia la candidatura. '+strategy['reason'])
         root = ROOT/'applications'
         folder = folder_for(root/'.staging',job,datetime.now().astimezone())
-        write(client,folder,job,profile,prefs,contact,v,strategy,style)
+        if direct_mode:
+            from .generation import direct
+            direct.write(client,folder,job,profile,contact,v,source(job,profile,prefs,style),
+                         SETTINGS.get('direct',{}),gateway('cv'),
+                         gateway('recruiter' if SETTINGS.get('recruiter') else 'editorial'),
+                         EDITOR,REVIEW,ReviewFailure)
+        else:
+            write(client,folder,job,profile,prefs,contact,v,strategy,style)
     dossier(folder,job,v,datetime.now().astimezone())
     audits(folder,profile,job)
     warnings = [*v.get('flags',[]),*strategy['gaps'],*strategy['questions']]
     if 'incompatibile' in (v.get('eligibility'),v.get('logistics')):
         warnings.insert(0,'Vincolo V6 incompatibile. Verificare prima di inviare.')
     (folder/'Checklist.md').write_text('\n'.join([strategy['band'],strategy['reason'],*warnings]))
-    score=json.loads((folder/'Quality.json').read_text())['score']
+    from .persistence.archive import locate
+    quality_path=folder/'Quality.json'
+    current=json.loads(quality_path.read_text())
+    score=current['score']
+    previous=locate(root,job['id'])
+    if previous:
+        try:
+            path=(previous/'.active'/'internal'/'Quality.json').resolve()
+            if path.is_relative_to((previous/'history').resolve()):
+                old=json.loads(path.read_text())
+                if isinstance(old,dict) and isinstance(old.get('score'),int):
+                    current['previous']={key:old.get(key) for key in ('mode','score','elapsed','calls','usd')}
+                    quality_path.write_text(json.dumps(current,ensure_ascii=False,indent=2))
+        except (OSError,ValueError):
+            pass
     publish(root,folder,job,profile,dict(v,summary=strategy['reason'],flags=warnings))
     return f"Bozza salvata · Match {strategy['match']}% · Qualità {score}/100" 

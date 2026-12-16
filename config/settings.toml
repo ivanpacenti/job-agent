@@ -26,3 +26,7 @@ pairwise = true
 # [copy_editor]
 # provider = "ollama"
 # model = "qwen3:32b"
+
+[direct]
+# USD per bozza, escluso matching. Verificata prima di ogni chiamata. 0 disattiva.
+max_usd = 0.15

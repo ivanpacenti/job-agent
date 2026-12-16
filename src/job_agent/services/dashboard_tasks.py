@@ -13,7 +13,7 @@ from job_agent.persistence.reviews import profile, category
 from job_agent.services import tracking
 
 BATCH = {'all7':'Analizza tutte','top7':'Prepara bozze','recover':'Recupero locale','boards':'Importa portali','top':'Prepara fino a 5 bozze','web':'Recupera descrizioni','all':'Analizza tutte','sync':'Aggiornamento completo'}
-TITLES = {'assess7':'Analizza','draft7':'Prepara bozza',**BATCH,'import':'Importa da Apple Mail', 'match':'Analizza', 'generate':'Genera candidatura',
+TITLES = {'assess7':'Analizza','direct':'Prepara bozza','draft7':'Prepara bozza',**BATCH,'import':'Importa da Apple Mail', 'match':'Analizza', 'generate':'Genera candidatura',
           'fresh':'Rigenera', 'submitted':'Registra invio', 'archive':'Archivia', 'restore':'Ripristina'}
 
 
@@ -82,9 +82,9 @@ def perform(action, ident):
         contact = json.loads((ROOT/'profile/profile.json').read_text())
         if not all(contact.get(k) for k in ('phone','email')):
             raise ValueError('Completa i contatti in profile/profile.json')
-        if action=='draft7':
+        if action in ('direct','draft7'):
             from job_agent.editorial import run
-            return run(db,row,cv,prefs,contact)
+            return run(db,row,cv,prefs,contact,direct_mode=action=="direct")
         prepare(db,ident,cv,prefs,contact,output,letter=True,refresh=True,fresh=action=='fresh')
         return 'Nuova versione salvata'
 

@@ -81,7 +81,7 @@ def generate_top(db,client,hidden,cv,prefs,progress,counts,errors,*,v7=False):
                 if v7:
                     from job_agent import editorial
                     row=db.execute('SELECT * FROM jobs WHERE id=?',(ident,)).fetchone()
-                    editorial.run(db,row,cv,prefs,contact)
+                    editorial.run(db,row,cv,prefs,contact,direct_mode=True)
                 else:
                     prepare(db,ident,cv,prefs,contact,ROOT/'applications',letter=True)
                 counts['bozze'] = counts.get('bozze',0)+1

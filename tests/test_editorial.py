@@ -5,6 +5,7 @@ import unittest
 from unittest.mock import patch
 
 from job_agent import editorial
+from job_agent.generation import direct
 from job_agent.providers.schema import validate
 
 PROFILE="""Example Person
@@ -44,6 +45,12 @@ class Editorial(unittest.TestCase):
                 result=dict(percent='64',deadline='',band='Stretch opportunity',reason='Python',direct=[
                     dict(task='API',passage='V1',weight='primary',reason='Python',sources=['L7','L8'])],transferable=[],
                     distance='adjacent',screening='OK',gaps=[],questions=[],cv_angle='Backend',letter_angle='Testing')
+            elif prompt==direct.PROMPT:
+                claim=dict(text='Developed Python services.',sources=['L7'])
+                result=dict(cv=dict(profile=claim,skills=[dict(text='Python',sources=['L7'])],bullets=[claim]),
+                            letter='I am applying to Example. I automated testing using Playwright.')
+                if self.bad_profile and 'correction' not in data:
+                    result['cv']['profile']=dict(text='Built production services.',sources=['L7'])
             elif prompt==editorial.revision_prompt:
                 result=dict(ratings={k:dict(score='90',reason='ok') for k in ('writing','concision')},
                             verdict='pass',target='both',edits=self.edits.pop(0) if self.edits else [],notes=[])
@@ -371,6 +378,53 @@ class Editorial(unittest.TestCase):
         self.assertEqual(q['target'],'both')
         self.assertEqual(len(q['attempts']),2)
         self.assertEqual(sum('editorial' in data and 'ad' not in data for _,data in self.asked),2)
+
+    def direct_run(self):
+        with patch('job_agent.persistence.reviews.cached',return_value=None),patch('job_agent.generation.dossier.audits'):
+            editorial.run(None,JOB,PROFILE,'',{},direct_mode=True)
+        return json.loads(next(self.root.glob('applications/*/history/*/internal/Quality.json')).read_text())
+
+    def test_direct_one_pair_and_review(self):
+        q=self.direct_run()
+        self.assertEqual(q['mode'],'direct')
+        self.assertEqual([p for p,d in self.asked],[editorial.STRATEGY,direct.PROMPT,editorial.EDITOR])
+        self.assertEqual(self.asked[1][1]['vacancy'],JOB['description'])
+        self.assertIn('L8',self.asked[1][1]['evidence'])
+
+    def test_direct_manual_style(self):
+        self.reviews=['revise']
+        self.assertTrue(self.direct_run()['manual'])
+        self.assertEqual(len(self.asked),3)
+
+    def test_direct_factual_review(self):
+        self.reviews=['unsupported','pass']
+        q=self.direct_run()
+        self.assertEqual(q['chosen'],2)
+        self.assertEqual(len(self.asked),5)
+        self.assertTrue(q['methods'][0]['blocked'])
+
+    def test_direct_no_unsafe_publish(self):
+        self.reviews=['unsupported','unsupported']
+        with self.assertRaises(editorial.ReviewFailure):
+            self.direct_run()
+        self.assertFalse(list(self.root.glob('applications/*/current/*pdf')))
+
+    def test_direct_local_correction(self):
+        self.bad_profile=True
+        q=self.direct_run()
+        self.assertEqual(len(self.asked),4)
+        self.assertIn('production',q['local_errors'][0])
+
+    def test_direct_comparison_previous(self):
+        with patch('job_agent.persistence.reviews.cached',return_value=None),patch('job_agent.generation.dossier.audits'):
+            editorial.run(None,JOB,PROFILE,'',{})
+            self.reviews=['pass']
+            editorial.run(None,JOB,PROFILE,'',{},direct_mode=True)
+        path=next(self.root.glob('applications/*/.active/internal/Quality.json'))
+        report=json.loads(path.read_text())
+        self.assertEqual(report['mode'],'direct')
+        self.assertIn('score',report['previous'])
+        self.assertEqual(len(list(self.root.glob('applications/*/history/*/internal/Quality.json'))),2)
 
     def test_quality_archive(self):
         from job_agent.web_dashboard import version_info
