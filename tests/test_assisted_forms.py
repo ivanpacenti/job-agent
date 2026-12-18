@@ -1,0 +1,99 @@
+import os
+from io import BytesIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest import TestCase, skipUnless
+from unittest.mock import patch, MagicMock
+
+from pypdf import PdfReader
+
+from job_agent.generation.direct import letter_focus
+from job_agent.generation.pdf import pdf_bytes
+from job_agent.services import forms
+
+
+class Assisted(TestCase):
+    def test_routes(self):
+        for route in ['jobs.lever.co/Example/'+'a'*36+'/apply',
+                      'job-boards.greenhouse.io/Firm/jobs/1234',
+                      'jobs.smartrecruiters.com/Firm/1234-role',
+                      'example.wd5.myworkdayjobs.com/en-US/Firm/job/City/Job_123/apply']:
+            url = 'https://'+route
+            self.assertEqual(forms.application_url(url+'?utm_source=news'), url)
+        for url in ['https://jobs.lever.co.evil.org/a/'+36*'a',
+                    'https://job-boards.greenhouse.io@domain.org/Firm/jobs/123',
+                    'http://jobs.smartrecruiters.com/Firm/123']:
+            with self.assertRaises(ValueError):
+                forms.application_url(url)
+
+    def test_frontend(self):
+        focus = letter_focus(dict(title='Frontend Engineer',description='React, TypeScript'),
+                             'React and TypeScript', 'React Native and Flutter')
+        self.assertIn('react', focus['cv_only'])
+        self.assertEqual(focus['family'], 'frontend')
+
+    def test_pdf(self):
+        text = PdfReader(BytesIO(pdf_bytes('# Candidate\n## Experience\n- Wrote scripts'))).pages[0].extract_text()
+        self.assertNotIn(chr(127),text)
+        self.assertIn('Wrote scripts',text)
+
+    def test_attachment_version_and_mapping(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            docs = root/'current'
+            docs.mkdir()
+            for name in ('CV','Cover_letter'):
+                (docs/('Ivan_'+name+'.pdf')).write_bytes(name.encode())
+            url = 'https://jobs.lever.co/Example/'+'a'*36+'/apply'
+            page = MagicMock(url=url)
+            form, obstacle = MagicMock(), MagicMock()
+            form.count.return_value = 1
+            obstacle.count.return_value = 0
+            page.locator.side_effect = lambda key: form if key=='form' else obstacle
+            nodes = {'Resume':MagicMock(),'Cover letter':MagicMock()}
+            for node in nodes.values():
+                node.count.return_value = 1
+            form.get_by_label.side_effect = lambda regex: next(v for k,v in nodes.items() if regex.fullmatch(k))
+            with (patch.object(forms.approval,'active',return_value=root),
+                  patch.object(forms.approval,'require_approval',return_value='ok')):
+                with self.assertRaises(ValueError):
+                    forms.attach(page,url,root,'stale')
+                for node in nodes.values():
+                    node.set_input_files.assert_not_called()
+                forms.attach(page,url,root,'ok')
+                self.assertEqual(nodes['Resume'].set_input_files.call_args.args[0]['buffer'],b'CV')
+                self.assertEqual(nodes['Cover letter'].set_input_files.call_args.args[0]['buffer'],b'Cover_letter')
+                page.click.assert_not_called()
+
+    @skipUnless(os.getenv('TEST_CHROMIUM'), 'Set TEST_CHROMIUM for offline test')
+    def test_no_submit(self):
+        from playwright.sync_api import sync_playwright
+        with TemporaryDirectory() as tmp, sync_playwright() as pw:
+            root = Path(tmp)
+            docs = root/'current'
+            docs.mkdir()
+            for name in ('CV','Cover_letter'):
+                (docs/('Ivan_'+name+'.pdf')).write_bytes(b'%PDF-fixture')
+            browser = pw.chromium.launch(executable_path=os.environ['TEST_CHROMIUM'])
+            page = browser.new_page()
+            url = 'https://jobs.ashbyhq.com/example/'+'a'*36+'/application'
+            page.route('**/*',lambda route:route.fulfill(content_type='text/html',body="""
+            <form onsubmit="window.sent=true;return false">
+              <label>First name *<input required></label><label>Last name<input value="old"></label>
+              <label>Resume / CV<input type=file accept=".pdf"></label>
+              <label>Cover Letter<input type=file></label><label>Other<input type=file></label>
+              <label>Salary<input required></label><label>Consent<input type=checkbox required></label>
+              <button type=submit>Submit</button></form>"""))
+            page.goto(url)
+            self.assertEqual(forms.fill(page,url,dict(first='Ivan',last='P')),['first'])
+            self.assertEqual(page.get_by_label('Last name').input_value(),'old')
+            with (patch.object(forms.approval,'active',return_value=root),
+                  patch.object(forms.approval,'require_approval',return_value='ok')):
+                with self.assertRaises(ValueError):
+                    forms.attach(page,url,root,'stale')
+                self.assertEqual(forms.attach(page,url,root,'ok'),['Ivan_CV.pdf','Ivan_Cover_letter.pdf'])
+                self.assertEqual(forms.attach(page,url,root,'ok'),[])
+            self.assertFalse(page.get_by_label('Other').input_value())
+            self.assertEqual(forms.remaining(page,url),['Salary','Consent'])
+            self.assertFalse(page.evaluate('window.sent'))
+            browser.close()

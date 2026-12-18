@@ -16,6 +16,13 @@ FINDING = obj(dict(id=STRING, severity=choices(['BLOCKER','MAJOR','MINOR','SUGGE
                    quote=STRING, problem=STRING, basis=STRING, action=STRING,
                    blocks=choices(['yes','no'])))
 GUIDANCE = """
+Check relevance independently for CV and letter. In the relevance reason
+identify the defining task and the letter example that supports it. If the
+letter focuses on an adjacent discipline despite stronger direct evidence,
+rate relevance below 80 and request one MAJOR targeted replacement with a
+unique quote in the letter. Missing keywords alone are not defects.
+Compare meanings across profile, bullets and letter. A repeated accomplishment
+needs new context or insight. Reserve 90+ for documents strong individually.
 For direct review put every actionable issue in findings. Use unique short IDs,
 a verbatim unique quote, section and document, problem, evidence IDs or job
 requirement as basis, a minimal action and whether it blocks approval.

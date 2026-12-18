@@ -27,7 +27,7 @@ def pdf_bytes(markdown,cv=None,*,metrics=None):
                     pt-=.5
                 c.setFont(font,pt)
             if value.startswith('- '):
-                value='•  '+value[2:]
+                value='-  '+value[2:]
             for fragment in simpleSplit(value,font,pt,A4[0]-82):
                 if c.stringWidth(fragment,font,pt)>A4[0]-81:
                     y=-1

@@ -113,6 +113,15 @@ def details(review, job):
     return dict(score=score,category=kind,days=days,missing=missing,published=publication(dict(job))[0])
 
 
+def assisted(job):
+    from .services.forms import application_url
+    try:
+        application_url(job['source_url'] or job['url'] or '')
+    except ValueError:
+        return False
+    return job['fetch_status']=='retrieved'
+
+
 def listing(root, archive):
     target = root / 'data/jobs.db'
     if not target.is_file():
@@ -154,7 +163,7 @@ def listing(root, archive):
             elif deadline and deadline < date.today().isoformat():
                 priority = 'scaduta'
             docs, reports, sent = archive.get(ident, ({},{},''))
-            rows.append(dict(id=ident,v7=saved(job,cv,prefs,style) if ad else None,reason=reason,candidate=candidate, title=title or 'Ruolo da recuperare',
+            rows.append(dict(id=ident,assisted=assisted(job),v7=saved(job,cv,prefs,style) if ad else None,reason=reason,candidate=candidate, title=title or 'Ruolo da recuperare',
                 company=job['company'] or 'Azienda sconosciuta', ad=ad, status=status,
                 url=job['source_url'] or job['url'], priority=priority, deadline=deadline,
                 **details(review,job), sent=sent, reports=reports, archived=ident in hidden,
