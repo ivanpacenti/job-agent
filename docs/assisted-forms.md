@@ -15,7 +15,15 @@ Per una candidatura con PDF già generati usa
 uv run --with playwright python -m job_agent.approve ID --fill
 ```
 
-Aggiungi `--attach` solo se vuoi caricare i PDF dopo avere verificato dati, indirizzo e documenti e digitato APPROVO. Il portale può salvare dati e file subito. Controlla il risultato nel browser, completa i campi mancanti e invia personalmente. RIPROVA ripete la compilazione dei contatti vuoti senza ripetere un caricamento già tentato.
+Per avviare subito fino a cinque candidature con PDF validi in ordine di match usa
+
+```sh
+uv run --with playwright python -m job_agent.approve --top 5 --fill --attach
+```
+
+Puoi anche specificare più ID separati da spazi. Ogni candidatura apre una finestra isolata. Con `--fill` i dati vengono inseriti senza altre conferme. Con `--attach` i PDF possono essere trasmessi subito. Non viene registrata una decisione di approvazione umana. Per le bozze che richiedono revisione resta disponibile il comando senza `--fill`.
+
+Quando viene riconosciuta una domanda motivazionale univoca, il generatore configurato riceve il CV senza intestazione, l'annuncio e la domanda. Una prima risposta può avere un costo API. Le risposte sono riutilizzate localmente a parità di contenuto. Usa `--no-ai` per disattivare la generazione oppure `--motivation` per una risposta manuale su un singolo ID. Controlla ogni finestra prima dell'invio manuale. Premi Invio nel terminale solo quando vuoi chiuderle tutte.
 
 ## Portali
 
@@ -25,7 +33,7 @@ Per gli indirizzi riconosciuti di Ashby, Lever, Greenhouse, SmartRecruiters e Wo
 uv run --with playwright python -m job_agent.approve ID --inspect --site 'https://careers.example.org/jobs/42/apply'
 ```
 
-Nel file privato `profile/profile.json` puoi impostare le chiavi facoltative `linkedin`, `github`, `location`, `city`, `country`. Usa gli URL dei profili e il nome completo del paese. La città può derivare dalla prima parte della località del CV. Se LinkedIn manca, la compilazione può chiedere e memorizzare il link in `profile/linkedin.txt`.
+Nel file privato `profile/profile.json` puoi impostare le chiavi facoltative `linkedin`, `github`, `location`, `city`, `country`. Usa gli URL dei profili e il nome completo del paese. La città può derivare dalla prima parte della località del CV. Se LinkedIn manca, usa `--linkedin` oppure imposta il link in `profile/linkedin.txt` prima di partire.
 
 Il riconoscimento locale valuta tipo, etichetta, attributi di accessibilità, autocomplete, identificativi e placeholder. I campi ambigui e quelli già compilati restano manuali. Consensi, domande aperte, retribuzione, permessi di lavoro, captcha, frame visibili e passaggi tra pagine richiedono intervento umano.
 

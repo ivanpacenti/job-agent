@@ -179,7 +179,7 @@ def fill(page, url, values, *, allow_empty=False):
     return fields
 
 
-def attach(page, url, dest, token):
+def attach(page, url, dest, token, *, validate=None):
     version = approval.active(dest).resolve(strict=True)
     docs = version/'current'
     cvs = list(docs.glob('*_CV.pdf'))
@@ -204,7 +204,7 @@ def attach(page, url, dest, token):
         if path.is_symlink() or not path.resolve().is_relative_to(version):
             raise ValueError('Percorso PDF non valido')
         data = path.read_bytes()
-        if approval.active(dest).resolve(strict=True) != version or approval.require_approval(dest) != token:
+        if approval.active(dest).resolve(strict=True) != version or (validate() if validate else approval.require_approval(dest)) != token:
             raise ValueError('Versione cambiata')
         check_page(page, url)
         node.set_input_files(dict(name=path.name, mimeType='application/pdf', buffer=data), timeout=5000)
@@ -223,8 +223,8 @@ def remaining(page, url):
         e.getAttribute('aria-label') || e.name || 'Campo senza etichetta').replace(/[\x00-\x1f]/g,' ').slice(0,100)))]""")
 
 
-def fill_motivation(page,url,company,response):
-    """Only an explicitly supplied answer and one unambiguous why-company question."""
+def motivation_target(page,url,company):
+    """Only a single company-specific question qualifies."""
     check_page(page,url)
     company = schema.norm(company)
     candidates = []
@@ -240,12 +240,21 @@ def fill_motivation(page,url,company,response):
             }
             return labels.filter(Boolean)
         }""")
-        if company and any(schema.norm(t) in {'why '+company,'why '+company+' and why now',
-                'why do you want to join '+company,'why do you want to work at '+company} for t in captions):
-            candidates.append(node)
-    if len(candidates)!=1:
+        for caption in captions:
+            question = schema.norm(caption)
+            if company and question in {'why '+company,'why '+company+' and why now',
+                    'why do you want to join '+company,'why do you want to work at '+company,
+                    'why are you interested in '+company,'why are you interested in this role',
+                    'why do you want to work here','what interests you about this role'}:
+                candidates.append((node,question))
+                break
+    return candidates[0] if len(candidates)==1 else (None,None)
+
+
+def fill_motivation(page,url,company,response,expected=None):
+    node,question = motivation_target(page,url,company)
+    if not node or (expected and expected!=question):
         return 'domanda non identificata in modo univoco, completa a mano'
-    node = candidates[0]
     if node.input_value() or not node.is_editable():
         return 'campo già compilato o non modificabile'
     limit = node.evaluate('e=>e.maxLength')

@@ -193,7 +193,7 @@ function show(j){
   if(pdf&&!j.sent){
     if(/^\d+$/.test(j.id))add(detail,'small','Per approvare la versione diretta dopo aver letto i PDF, esegui uv run python -m job_agent.approve '+j.id)
     if(/^\d+$/.test(j.id) && j.assisted && !j.archived && !['Chiusa','Scaduta'].includes(j.group)){
-      add(detail,'p','Compilazione assistita da terminale. Con APPROVO i PDF possono essere trasmessi subito. Invio manuale.')
+      add(detail,'p','Compilazione assistita da terminale. Con --attach i PDF possono essere trasmessi subito. Invio manuale.')
       add(detail,'code','uv run --with playwright python -m job_agent.approve '+j.id+' --fill --attach')
     }
     command('submitted','Registra invio già effettuato')
