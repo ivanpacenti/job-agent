@@ -39,7 +39,11 @@ class Assisted(TestCase):
 
     def test_attachment_version_and_mapping(self):
         with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+            # macOS /var is an alias of /private/var. Reproduce this on Linux too.
+            root = Path(tmp)/'alias'
+            actual = Path(tmp)/'actual'
+            actual.mkdir()
+            root.symlink_to(actual, target_is_directory=True)
             docs = root/'current'
             docs.mkdir()
             for name in ('CV','Cover_letter'):
@@ -64,6 +68,13 @@ class Assisted(TestCase):
                 self.assertEqual(nodes['Resume'].set_input_files.call_args.args[0]['buffer'],b'CV')
                 self.assertEqual(nodes['Cover letter'].set_input_files.call_args.args[0]['buffer'],b'Cover_letter')
                 page.click.assert_not_called()
+                outside = Path(tmp)/'outside'
+                docs.rename(outside)
+                docs.symlink_to(outside, target_is_directory=True)
+                with self.assertRaisesRegex(ValueError, 'Percorso PDF non valido'):
+                    forms.attach(page,url,root,'ok')
+                for node in nodes.values():
+                    node.set_input_files.assert_called_once()
 
     @skipUnless(os.getenv('TEST_CHROMIUM'), 'Set TEST_CHROMIUM for offline test')
     def test_no_submit(self):

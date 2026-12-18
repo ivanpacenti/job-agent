@@ -70,7 +70,7 @@ def fill(page, url, values, *, allow_empty=False):
 
 
 def attach(page, url, dest, token):
-    version = approval.active(dest)
+    version = approval.active(dest).resolve(strict=True)
     docs = version/'current'
     cvs = list(docs.glob('*_CV.pdf'))
     letters = list(docs.glob('*_Cover_letter.pdf'))
@@ -94,7 +94,7 @@ def attach(page, url, dest, token):
         if path.is_symlink() or not path.resolve().is_relative_to(version):
             raise ValueError('Percorso PDF non valido')
         data = path.read_bytes()
-        if approval.active(dest) != version or approval.require_approval(dest) != token:
+        if approval.active(dest).resolve(strict=True) != version or approval.require_approval(dest) != token:
             raise ValueError('Versione cambiata')
         check_page(page, url)
         node.set_input_files(dict(name=path.name, mimeType='application/pdf', buffer=data), timeout=5000)
