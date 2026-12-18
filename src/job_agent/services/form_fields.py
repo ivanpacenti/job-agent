@@ -9,9 +9,9 @@ ALIASES = {
     'last': 'last|last name|family name|surname|cognome|efternavn|nachname|nom|apellido|apellidos',
     'email': 'email|email address|e mail|e mail address|mailadresse|e mail adresse|emailadresse|indirizzo email|indirizzo e mail|correo electronico|courriel|adresse e mail',
     'phone': 'phone|mobile|mobile phone|phone number|mobile number|contact number|telephone|telephone number|tel|telefon|telefonnummer|mobil|mobilnummer|telefono|cellulare|numero di telefono|telefonnummer mobil',
-    'linkedin': 'linkedin|linkedin url|linkedin profile|linkedin profile url|linkedin link|profilo linkedin|profil linkedin|linkedin profil|url linkedin',
+    'linkedin': 'linkedin|linkedin profile link|linkedin public profile|linkedin url|linkedin profile|linkedin profile url|linkedin link|profilo linkedin|profil linkedin|linkedin profil|url linkedin',
     'github': 'github|github username url|github url|github profile|github profile url|github link|profilo github|profil github|github profil',
-    'location': 'location|current location|city of residence and country|city country|by og land|localita|luogo di residenza|standort|ubicacion',
+    'location': 'location|your location|location city|city state country|where are you based|where are you located|current location|city of residence and country|city country|by og land|localita|luogo di residenza|standort|ubicacion',
     'city': 'city|town|city of residence|current city|address level2|by|bopaelsby|citta|citta di residenza|stadt|wohnort|ville|ciudad',
     'country': 'country|country name|country of residence|land|bopaelsland|paese|paese di residenza|pays|pais',
     'resume': 'resume|cv|resume cv|cv resume|curriculum|curriculum vitae|lebenslauf|resume file|cv file|carica cv|vedhaeft cv',
@@ -52,6 +52,8 @@ def identify(item):
         hints.add({'tel':'phone','email':'email','name':'name','given-name':'first',
                    'family-name':'last','address-level2':'city','country-name':'country',
                    'country':'country'}.get(token))
+    if 'location' in explicit and 'city' in hints:
+        hints.remove('city')
     candidates = (explicit | hints) - {None}
     if not candidates and not labels and item['type']!='file':
         candidates = {key(norm(item.get('placeholder')))} - {None}
@@ -78,6 +80,20 @@ SCAN = r"""nodes => nodes.map(e => {
     const labels = [...(e.labels || [])].map(text);
     const refs = attr('aria-labelledby').split(/\s+/).filter(Boolean);
     labels.push(attr('aria-label'),...refs.map(id=>text(root.getElementById(id))));
+    // Custom components often render the caption outside the input wrapper.
+    if (!labels.some(x=>x.trim())) {
+        for (let box=e.parentElement, depth=0; box && depth<4; box=box.parentElement,depth++) {
+            if (box.querySelectorAll('input:not([type=hidden]),textarea,select').length !== 1) break;
+            const captions = [...box.querySelectorAll('label,legend,h2,h3,h4,[data-label]')]
+              .filter(l=>!l.htmlFor || l.htmlFor===e.id).map(text).filter(Boolean);
+            if (captions.length) { labels.push(...captions); break; }
+            const before=box.firstElementChild;
+            if (before && !before.contains(e) && !before.querySelector('input,textarea,select,button,a')
+                && !before.matches('label,button,a') && text(before) && text(before).length<50) {
+                labels.push(text(before)); break;
+            }
+        }
+    }
     const section = text(e.closest('fieldset')?.querySelector('legend'));
     const rect = e.getBoundingClientRect();
     const hidden = !!e.closest('[inert],[aria-hidden=true]') || (e.type !== 'file' &&

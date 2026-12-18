@@ -90,4 +90,25 @@ class BrowserMatrix(unittest.TestCase):
                         schema.bind(stale,'email')
                     self.assertFalse(page.get_by_label('Salary').input_value())
                     page.close()
+
+            page=browser.new_page()
+            page.route('**/*',lambda route:route.fulfill(content_type='text/html',body="""
+            <main><input autocomplete=name><input autocomplete=email>
+            <div><label>Linkedin *</label><div><input type=url></div></div>
+            <div><span>GitHub</span><div><input type=url></div></div>
+            <div><span>Location</span><div><input autocomplete=address-level2 role=combobox aria-controls=cities></div></div>
+            <div role=listbox id=cities><div role=option onclick="window.chosen=true">Copenhagen, Capital Region, Denmark</div></div>
+            <div><h3>Why Example and why now?</h3><textarea></textarea></div>
+            <label>Salary<textarea></textarea></label></main>"""))
+            url=cases[-1][0]
+            page.goto(url)
+            self.assertEqual(forms.fill(page,url,dict(location='Copenhagen, Denmark',
+                linkedin='https://www.linkedin.com/in/demo/')),['linkedin','location'])
+            self.assertTrue(page.evaluate('window.chosen'))
+            self.assertFalse(page.locator('input[type=url]').last.input_value())
+            forms.fill_motivation(page,url,'Other','wrong')
+            self.assertFalse(page.locator('textarea').first.input_value())
+            self.assertEqual(forms.fill_motivation(page,url,'Example','Approved response'),'inserita')
+            self.assertFalse(page.get_by_label('Salary').input_value())
+            page.close()
             browser.close()

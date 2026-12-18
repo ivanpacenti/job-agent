@@ -221,3 +221,36 @@ def remaining(page, url):
             ? !e.checked && ![...form.querySelectorAll('input')].some(x => e.type==='radio' && x.name===e.name && x.checked)
             : !(e.value || '').trim()))).map(e => (e.labels?.[0]?.innerText ||
         e.getAttribute('aria-label') || e.name || 'Campo senza etichetta').replace(/[\x00-\x1f]/g,' ').slice(0,100)))]""")
+
+
+def fill_motivation(page,url,company,response):
+    """Only an explicitly supplied answer and one unambiguous why-company question."""
+    check_page(page,url)
+    company = schema.norm(company)
+    candidates = []
+    for node in scope(page).locator('textarea:visible').element_handles():
+        captions = node.evaluate("""e => {
+            const labels = [...(e.labels || [])].map(l=>l.innerText);
+            labels.push(e.getAttribute('aria-label'));
+            for(const id of (e.getAttribute('aria-labelledby') || '').split(/\\s+/))
+                labels.push(document.getElementById(id)?.innerText);
+            for(let box=e.parentElement, i=0; box && i<4; box=box.parentElement,i++){
+                if(box.querySelectorAll('input,select,textarea').length!==1) break;
+                labels.push(...[...box.querySelectorAll('label,legend,h2,h3,h4')].map(l=>l.innerText));
+            }
+            return labels.filter(Boolean)
+        }""")
+        if company and any(schema.norm(t) in {'why '+company,'why '+company+' and why now',
+                'why do you want to join '+company,'why do you want to work at '+company} for t in captions):
+            candidates.append(node)
+    if len(candidates)!=1:
+        return 'domanda non identificata in modo univoco, completa a mano'
+    node = candidates[0]
+    if node.input_value() or not node.is_editable():
+        return 'campo già compilato o non modificabile'
+    limit = node.evaluate('e=>e.maxLength')
+    if limit>=0 and len(response)>limit:
+        return 'risposta troppo lunga'
+    check_page(page,url)
+    node.fill(response,timeout=3000)
+    return 'inserita' if node.input_value()==response else 'verifica sul portale'

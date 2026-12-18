@@ -24,14 +24,14 @@ def extras(contact, md, path):
     result = {}
     lines = md.split('## ',1)[0].splitlines()
     location = contact.get('location') or contact.get('city')
-    if not location and len(lines)>1 and '|' in lines[1]:
-        location = lines[1].split('|')[0].strip()
+    if not location:
+        location = next((line.split('|')[0].strip() for line in lines[1:] if '|' in line), '')
     if isinstance(location,str) and location.strip() and '@' not in location and not any(c.isdigit() for c in location):
         result['location'] = location.strip()
     link = contact.get('linkedin') or contact.get('linkedin_url') or contact.get('linkedIn')
-    if not link and path.is_file():
-        link = path.read_text().strip()
     normalized = linkedin_url(link) if isinstance(link,str) else ''
+    if not normalized and path.is_file():
+        normalized = linkedin_url(path.read_text().strip())
     if not normalized:
         while True:
             raw = input('URL del profilo LinkedIn (salvato localmente, Invio per saltare) ').strip()
@@ -72,7 +72,12 @@ def main():
     parser.add_argument('--inspect',action='store_true',help='Esamina solo i campi senza leggere il profilo o compilare')
     parser.add_argument('--attach',action='store_true',help='Carica CV e cover letter approvati. Il portale può riceverli subito.')
     parser.add_argument('--site',metavar='HTTPS_URL',help='Pagina di candidatura sul dominio originale da verificare prima di APPROVO')
+    parser.add_argument('--location',help='Città e paese per questa candidatura')
+    parser.add_argument('--linkedin',help='URL LinkedIn per questa candidatura')
+    parser.add_argument('--motivation',action='store_true',help='Inserisci una risposta motivazionale prima di approvare')
     args=parser.parse_args()
+    if (args.linkedin or args.location or args.motivation) and not args.fill:
+        parser.error('I dati della candidatura richiedono --fill')
     if args.inspect and (args.fill or args.attach):
         parser.error('--inspect non consente compilazione o allegati')
     if args.site and not (args.fill or args.inspect):
@@ -104,6 +109,13 @@ def main():
         md=(version/'internal/CV.md').read_text()
         if not all(x.strip() and x.casefold() in md.split('## ',1)[0].casefold() for x in values.values()):
             raise ValueError('I contatti non coincidono con il CV')
+        if args.linkedin:
+            contact['linkedin']=linkedin_url(args.linkedin)
+            if not contact['linkedin']:
+                parser.error('URL LinkedIn non valido')
+        if args.location:
+            contact['location']=args.location
+            contact['city']=args.location.split(',')[0].strip()
         values.update(extras(contact,md,ROOT/'profile/linkedin.txt'))
         github=contact.get('github') or contact.get('github_url') or ''
         if isinstance(github,str) and re.fullmatch(r'https://(?:www[.])?github[.]com/[A-Za-z0-9-]+/?',github):
@@ -117,6 +129,7 @@ def main():
         parts=values['name'].split()
         if len(parts)==2:
             values.update(first=parts[0],last=parts[1])
+        motivation = input('Incolla la risposta motivazionale su una riga, Invio per saltare. ').strip() if args.motivation else ''
         if args.attach:
             print('Con APPROVO autorizzi anche il caricamento immediato di CV e cover letter. Nessun invio automatico.')
         print('Dati da condividere con il portale',url,values)
@@ -143,6 +156,9 @@ def main():
                 if attach_pending:
                     attach_pending=False
                     print('File selezionati, controlla sul portale',attach(page,url,dest,token))
+                if motivation:
+                    from .services.forms import fill_motivation
+                    print('Risposta motivazionale',fill_motivation(page,url,job['company'],motivation))
                 print('Campi obbligatori vuoti rilevati',remaining(page,url))
             except (Error,ValueError,OSError) as exc:
                 print('Automazione interrotta.',str(exc) if isinstance(exc, ValueError) else type(exc).__name__)
