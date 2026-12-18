@@ -97,6 +97,8 @@ def contacts(version,cv,args):
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('ids',nargs='*')
+    from .batch_forms import PORTALS
+    parser.add_argument('--portals',nargs='+',choices=PORTALS,help='Alterna le piattaforme selezionate con --top')
     parser.add_argument('--top',type=int,help='Prepara fino a N candidature attive con PDF')
     parser.add_argument('--no-ai',action='store_true',help='Salta le risposte automatiche')
     parser.add_argument('--fill',action='store_true')
@@ -119,6 +121,13 @@ def main():
         parser.error('--site richiede --fill o --inspect')
     if args.attach and not args.fill:
         parser.error('--attach richiede --fill')
+    if args.portals and not args.top:
+        parser.error('--portals richiede --top')
+    if args.inspect and args.top:
+        if args.site:
+            parser.error('--site richiede un solo ID')
+        from .batch_forms import inspect_many
+        return inspect_many(args)
     if args.fill:
         if (args.top is not None or len(args.ids)>1) and (args.site or args.motivation):
             parser.error('--site e --motivation richiedono un singolo ID')

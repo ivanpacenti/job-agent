@@ -1,5 +1,7 @@
 """Read-only public examples. Never load a candidate profile or touch the forms."""
 import json
+import sys
+from urllib.parse import urlsplit
 from time import monotonic
 from playwright.sync_api import Error, sync_playwright
 from job_agent.services import forms, form_fields
@@ -23,12 +25,20 @@ def probe(page, url):
     try:
         forms.wait_ready(page,url,timeout=10)
         state='ready'
-    except ValueError:
+    except ValueError as exc:
+        result['reason']=str(exc)
         state='manual'
     if page.url != url:
         return dict(result,status='redirect')
     info=forms.diagnostics(page,url)
     keys=info['riconosciuti']
+    result['upload_controls']=[{key:str(item[key])[:75] for key in ('labels','id','name','hidden','disabled')}
+        for item in form_fields.scan(page) if item['type']=='file'][:3]
+    result['visible_frames']=page.locator('iframe:visible').evaluate_all(
+        'els=>els.slice(0,5).map(e=>[e.title.slice(0,50),e.offsetWidth,e.offsetHeight])')
+    if not keys:
+        links=page.locator('a[href]').evaluate_all('els=>els.filter(e=>/apply|interested/i.test(e.innerText)).map(e=>e.href)')
+        result['links']=[urlsplit(x).netloc+urlsplit(x).path[:140] for x in links[:3]]
     if not form_fields.plausible(keys):
         state='manual'
     return dict(result,status=state,fields=keys,ambiguous=info['ambigui'],
@@ -39,6 +49,8 @@ if __name__=='__main__':
     with sync_playwright() as pw:
         browser=pw.chromium.launch()
         for platform, source in EXAMPLES.items():
+            if sys.argv[1:] and platform not in sys.argv[1:]:
+                continue
             start=monotonic()
             page=browser.new_page(service_workers='block',accept_downloads=False)
             try:

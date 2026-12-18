@@ -60,3 +60,14 @@ class Batch(TestCase):
                 self.assertFalse(page.get_by_label('Salary').input_value())
                 self.assertFalse(page.evaluate('window.sent'))
             browser.close()
+
+
+class Portals(TestCase):
+    def test_round_robin(self):
+        lever='https://jobs.lever.co/firm/'
+        green='https://job-boards.greenhouse.io/firm/jobs/123'
+        rows=[('1',lever+'a'*36),('2',lever+'b'*36),('3',green),('4',green+'?trk=dup'),
+              ('5','https://jobs.ashbyhq.com/firm/'+'c'*36),('6','https://invalid.example')]
+        self.assertEqual(b.diverse(rows,['greenhouse','lever']),['3','1','2'])
+        self.assertEqual(b.portal('https://firm.wd5.myworkdayjobs.com/External/job/Role_4'),'workday')
+        self.assertEqual(b.portal('https://jobs.smartrecruiters.com/Firm/1234'),'smartrecruiters')

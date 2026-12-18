@@ -3,6 +3,8 @@ from contextlib import closing
 import json
 import re
 import sqlite3
+from urllib.parse import urlsplit
+from itertools import zip_longest
 
 import httpx
 
@@ -32,6 +34,59 @@ def shortlist(rows):
             continue
         scores[str(row['id'])] = (row.get('v7') or {}).get('match') or 0
     return sorted(scores,key=scores.get,reverse=True)
+
+
+PORTALS=('lever','greenhouse','smartrecruiters','workday','ashby')
+
+
+def portal(url):
+    host=urlsplit(forms.application_url(url)).hostname
+    return next(name for name in PORTALS if name in host)
+
+
+def diverse(rows, requested):
+    groups={key:[] for key in dict.fromkeys(requested)}
+    seen=set()
+    for ident,url in rows:
+        try:
+            canonical=forms.application_url(url)
+            key=portal(canonical)
+        except ValueError:
+            continue
+        if key in groups and canonical not in seen:
+            groups[key].append(ident)
+            seen.add(canonical)
+    for key,ids in groups.items():
+        print(key,len(ids),'offerte disponibili')
+    return [ident for group in zip_longest(*groups.values()) for ident in group if ident is not None]
+
+
+def inspect_many(args):
+    from playwright.sync_api import sync_playwright, Error
+    with closing(sqlite3.connect((ROOT/'data/jobs.db').as_uri()+'?mode=ro',uri=True)) as db:
+        rows=db.execute("SELECT id,source_url,url FROM jobs WHERE fetch_status='retrieved' ORDER BY rowid DESC").fetchall()
+    hidden=archived()
+    ids=diverse([(str(i),src or url or '') for i,src,url in rows if str(i) not in hidden],
+                args.portals or PORTALS)
+    if not ids:
+        raise ValueError('Nessuna offerta rilevata nei portali scelti')
+    with sync_playwright() as pw:
+        browser=launch(pw,headless=True)
+        for ident in ids[:args.top]:
+            page=browser.new_page(service_workers='block',accept_downloads=False)
+            try:
+                job=current(ident)
+                approval.check_job(job)
+                url=forms.application_url(job.get('source_url') or job.get('url') or '')
+                print(ident,portal(url),job['company'],job['title'],flush=True)
+                page.goto(url,wait_until='domcontentloaded',timeout=25000)
+                forms.wait_ready(page,url,timeout=12)
+                print('Diagnostica',forms.diagnostics(page,url),flush=True)
+            except (ValueError,Error) as exc:
+                print(ident,'Verifica manuale',str(exc).splitlines()[0] if isinstance(exc,ValueError) else type(exc).__name__)
+            finally:
+                page.context.close()
+        browser.close()
 
 
 def current(ident):
@@ -101,7 +156,11 @@ def run(args,contacts):
     from playwright.sync_api import sync_playwright, Error
     if args.top:
         from .web_dashboard import listing,bundles
-        ids=shortlist(listing(ROOT,bundles(ROOT/'applications')))
+        rows=listing(ROOT,bundles(ROOT/'applications'))
+        ids=shortlist(rows)
+        if args.portals:
+            urls={str(row['id']):row['url'] for row in rows}
+            ids=diverse([(i,urls[i]) for i in ids],args.portals)
     else:
         ids=list(dict.fromkeys(args.ids))
     if not ids:
@@ -118,6 +177,8 @@ def run(args,contacts):
                 job=current(ident)
                 dest,token=validate(job,cv)
                 url=forms.destination(job.get('source_url') or job.get('url') or '',args.site)
+                if args.portals and portal(url) not in args.portals:
+                    continue
                 keys=approval.keys(job,job['description']) | {'destination:'+url}
                 if keys & seen:
                     print(ident,'Duplicato')

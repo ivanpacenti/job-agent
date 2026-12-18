@@ -44,3 +44,15 @@ uv run --with playwright python scripts/test_browser.py
 ```
 
 La suite usa Chromium e pagine simulate con richieste intercettate da Playwright. Copre diversi layout e lingue, non equivale a una verifica in produzione dei singoli portali. Ogni modifica inviata al repository avvia anche la suite browser su GitHub Actions.
+
+## Alternare portali diversi
+
+Per esaminare le offerte recuperate nel database, anche senza PDF, esegui
+
+```sh
+uv run --with playwright python -m job_agent.approve --inspect --top 8 --portals lever greenhouse smartrecruiters workday
+```
+
+Per compilare soltanto i portali scelti usa lo stesso filtro con `--fill` al posto di `--inspect`. Il programma alterna le piattaforme disponibili, mantenendo l’ordine di match all’interno di ciascuna per la compilazione. Il limite è complessivo. I portali senza offerte idonee vengono saltati.
+
+Il comando `uv run --with playwright python scripts/check_portals.py` controlla quattro URL pubblici di esempio indipendenti dal database. Le offerte possono scadere. Il risultato ready segnala campi plausibili, senza verificare scrittura o invio.
