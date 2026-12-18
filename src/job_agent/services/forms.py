@@ -31,11 +31,38 @@ def application_url(url):
     return 'https://' + host + path + suffix
 
 
+def ashby(page):
+    return page.url.startswith('https://jobs.ashbyhq.com/')
+
+
+def scope(page):
+    forms = page.locator('form')
+    if not ashby(page):
+        return forms
+    # Some Ashby pages render a separate resume parser or no native form.
+    # Require the two system fields together in one unambiguous container.
+    if forms.count()==1:
+        return forms
+    name = page.locator('input[id="_systemfield_name"]:visible')
+    email = page.locator('input[id="_systemfield_email"]:visible')
+    if not name.count():
+        name = page.get_by_label(label('(?:full )?name'))
+    if not email.count():
+        email = page.get_by_label(label('e-?mail(?: address)?'))
+    if name.count()!=1 or email.count()!=1:
+        return forms
+    for selector in ('form','[role=form]','main','#root','body'):
+        region = page.locator(selector).filter(has=name).filter(has=email)
+        if region.count()==1 and (selector=='form' or not region.locator('form').count()):
+            return region
+    return forms
+
+
 def check_page(page, url):
-    if page.url != url or application_url(url) != url or page.locator('form').count() != 1:
+    if page.url != url or application_url(url) != url or scope(page).count() != 1:
         raise ValueError('Form o indirizzo diverso da quello previsto')
-    if page.locator('input[type=password], [data-sitekey], [class*="captcha" i], iframe:visible, iframe[src*="captcha" i]').count():
-        raise ValueError('Controllo di accesso o frame presente. Procedi manualmente')
+    if page.locator('input[type=password], [data-sitekey]:visible, [class*="captcha" i]:visible:not(.grecaptcha-badge), iframe:visible:not(.grecaptcha-badge iframe)').count():
+        raise ValueError('Controllo di accesso o frame visibile. Procedi manualmente')
 
 
 def label(pattern):
@@ -52,18 +79,30 @@ CONTACTS = [
 
 
 def field(page, key, pattern):
-    form = page.locator('form')
+    form = scope(page)
     node = form.get_by_label(label(pattern))
-    if node.count() == 0 and page.url.startswith('https://jobs.ashbyhq.com/') and key in ('name','email','phone','resume'):
-        return form.locator(f'input[id="_systemfield_{key}"], input[name="_systemfield_{key}"]')
+    if ashby(page) and key in ('name','email','phone','resume') and (node.count()==0 or key=='resume'):
+        system = form.locator(f'input[id="_systemfield_{key}"], input[name="_systemfield_{key}"]')
+        if system.count():
+            return system
+        if key=='resume':
+            # Avoid the separate autofill-from-resume input.
+            exact = form.get_by_label(label('resume|résumé|cv|resume / cv'))
+            if exact.count()==1:
+                return exact
+            return system
+
     return node
 
 
 def diagnostics(page, url):
     return dict(indirizzo_atteso=page.url == url, form=page.locator('form').count(),
-                input_visibili=page.locator('form input:visible').count(),
-                allegati=page.locator('form input[type=file]').count(),
+                ambiti=scope(page).count(), input_visibili=page.locator('input:visible').count(),
+                allegati=page.locator('input[type=file]').count(),
                 frame=page.locator('iframe').count(),
+                cv_ashby=field(page,'resume','resume').count() if ashby(page) else None,
+                tipi=page.locator('input,textarea').evaluate_all(
+                    "els => els.map(e=>e.type).filter(t=>t!=='hidden').slice(0,20)"),
                 riconosciuti=[key for key, pattern, _ in CONTACTS
                               if field(page,key,pattern).count()==1])
 
@@ -76,7 +115,7 @@ def wait_ready(page, url, *, timeout=45):
     while monotonic() < end:
         if page.url != url:
             raise ValueError('Indirizzo cambiato dopo il caricamento')
-        form = page.locator('form')
+        form = scope(page)
         if form.count()==1 and form.is_visible() and not form.locator('[aria-busy=true]:visible').count() and form.get_attribute('aria-busy',timeout=1000)!='true':
             ready = []
             for key, pattern, _ in CONTACTS:
@@ -155,10 +194,10 @@ def attach(page, url, dest, token):
 
 def remaining(page, url):
     check_page(page, url)
-    return page.locator('form').evaluate(r"""form => [...new Set([...form.querySelectorAll(
+    return scope(page).evaluate(r"""form => [...new Set([...form.querySelectorAll(
         'input,textarea,select,[role=combobox],[role=checkbox]')].filter(e =>
         !e.disabled && e.type !== 'hidden' && (e.required || e.getAttribute('aria-required') === 'true')
         && (e.validity?.valueMissing || (['checkbox','radio'].includes(e.type)
-            ? !e.checked && ![...form.elements].some(x => e.type==='radio' && x.name===e.name && x.checked)
+            ? !e.checked && ![...form.querySelectorAll('input')].some(x => e.type==='radio' && x.name===e.name && x.checked)
             : !(e.value || '').trim()))).map(e => (e.labels?.[0]?.innerText ||
         e.getAttribute('aria-label') || e.name || 'Campo senza etichetta').replace(/[\x00-\x1f]/g,' ').slice(0,100)))]""")

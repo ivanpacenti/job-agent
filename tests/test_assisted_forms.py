@@ -76,6 +76,22 @@ class Assisted(TestCase):
                 for node in nodes.values():
                     node.set_input_files.assert_called_once()
 
+    def test_ashby_scope_without_native_form(self):
+        page = MagicMock(url='https://jobs.ashbyhq.com/example/'+'a'*36+'/application')
+        empty, name, email, main, partial = [MagicMock() for _ in range(5)]
+        empty.count.return_value=0
+        empty.filter.return_value=empty
+        main.filter.return_value=partial
+        partial.filter.return_value=main
+        main.locator.return_value=empty
+        for item in (main,name,email):
+            item.count.return_value=1
+        page.locator.side_effect=lambda css: {'main':main,'input[id="_systemfield_name"]:visible':name,
+                                              'input[id="_systemfield_email"]:visible':email}.get(css,empty)
+        self.assertIs(forms.scope(page),main)
+        name.count.return_value=2
+        self.assertIs(forms.scope(page),empty)
+
     def test_wait_for_late_fields(self):
         url = 'https://jobs.ashbyhq.com/example/'+'a'*36+'/application'
         page = MagicMock(url=url)
@@ -124,6 +140,20 @@ class Assisted(TestCase):
             forms.wait_ready(page,url,timeout=6)
             self.assertEqual(forms.fill(page,url,dict(email='demo@example.com')),['email'])
             self.assertEqual(page.locator('input').input_value(),'demo@example.com')
+            page.set_content("""<main><input type=file id="parser">
+                <input id="_systemfield_name"><input type=email id="_systemfield_email">
+                <input type=file id="_systemfield_resume">
+                <iframe style="display:none" src="about:blank"></iframe></main>""")
+            forms.wait_ready(page,url,timeout=6)
+            self.assertEqual(forms.fill(page,url,dict(name='Demo',email='demo@example.com')),['name','email'])
+            with (patch.object(forms.approval,'active',return_value=root.resolve()),
+                  patch.object(forms.approval,'require_approval',return_value='ok')):
+                self.assertEqual(forms.attach(page,url,root,'ok'),['Ivan_CV.pdf'])
+            self.assertFalse(page.locator('#parser').input_value())
+            self.assertEqual(forms.diagnostics(page,url)['cv_ashby'],1)
+            page.evaluate("document.querySelector('iframe').style.display='block'")
+            with self.assertRaises(ValueError):
+                forms.check_page(page,url)
             page.reload()
             self.assertEqual(forms.fill(page,url,dict(first='Ivan',last='P')),['first'])
             self.assertEqual(page.get_by_label('Last name').input_value(),'old')
