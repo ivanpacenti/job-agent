@@ -119,3 +119,14 @@ def locate(region, key):
     controls = region.locator(SELECTOR)
     index = resolve(scan(region)).get(key)
     return controls.nth(index) if index is not None else region.locator('input:not(input)')
+
+
+def bind(locator, key):
+    """Pin the exact DOM element so a later re-render cannot retarget nth()."""
+    handle = locator.element_handle(timeout=1500)
+    if handle is None:
+        raise ValueError('Campo rimosso. Riprova dopo il caricamento.')
+    metadata = handle.evaluate('el => (' + SCAN + ')([el])[0]')
+    if identify(metadata) != key:
+        raise ValueError('Campi cambiati durante la compilazione. Usa RIPROVA.')
+    return handle

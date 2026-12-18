@@ -138,6 +138,7 @@ class Browser(unittest.TestCase):
         name.input_value.side_effect=['','Example']
         resolver=patch('job_agent.services.forms.field',side_effect=[name,email,phone])
         resolver.start()
+        self.enterContext(patch('job_agent.services.form_fields.bind',side_effect=lambda n,k:n))
         self.addCleanup(resolver.stop)
         self.assertEqual(fill(page,url,dict(name='Example',email='a@b.c',phone='123')),['name'])
         name.fill.assert_called_once()

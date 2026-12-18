@@ -77,6 +77,7 @@ class Assisted(TestCase):
                 node.count.return_value = 1
             lookup = patch.object(forms,'field',side_effect=lambda _,key:nodes[{'resume':'Resume','letter':'Cover letter'}[key]])
             lookup.start()
+            self.enterContext(patch('job_agent.services.form_fields.bind',side_effect=lambda n,k:n))
             self.addCleanup(lookup.stop)
             with (patch.object(forms.approval,'active',return_value=root),
                   patch.object(forms.approval,'require_approval',return_value='ok')):

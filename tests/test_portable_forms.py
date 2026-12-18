@@ -82,5 +82,12 @@ class BrowserMatrix(unittest.TestCase):
                     self.assertFalse(page.get_by_label('Salary').input_value())
                     self.assertFalse(page.locator('[type=checkbox]').is_checked())
                     self.assertFalse(page.evaluate('window.sent'))
+                    page.set_content('<form><label>Email<input></label></form>')
+                    stale = forms.field(page,'email')
+                    page.evaluate("""() => document.querySelector('form').insertAdjacentHTML(
+                        'afterbegin','<input aria-label="Salary">')""")
+                    with self.assertRaises(ValueError):
+                        schema.bind(stale,'email')
+                    self.assertFalse(page.get_by_label('Salary').input_value())
                     page.close()
             browser.close()

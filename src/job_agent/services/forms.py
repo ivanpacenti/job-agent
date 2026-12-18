@@ -156,9 +156,10 @@ def fill(page, url, values, *, allow_empty=False):
         if node.count() != 1 or not node.is_visible() or not node.is_editable():
             continue
         check_page(page, url)
+        node = schema.bind(node,key)
         if not node.input_value():
             if key=='country' and node.evaluate("e=>e.tagName==='SELECT'"):
-                options = node.locator('option:not(:disabled)').all_text_contents()
+                options = node.evaluate("e => Array.from(e.options).filter(o=>!o.disabled).map(o=>o.label)")
                 matches = [x for x in options if x.strip().casefold()==values[key].casefold()]
                 if len(matches)!=1:
                     continue
@@ -193,6 +194,7 @@ def attach(page, url, dest, token):
         node = field(page,key)
         if node.count() != 1 or not node.is_enabled():
             continue
+        node = schema.bind(node,key)
         if not node.evaluate("""e => e.type === 'file' && e.tagName === 'INPUT'
             && !e.multiple && !e.files.length && !e.closest('[inert],[aria-hidden=true]')
             && (!e.accept || e.accept.toLowerCase().split(',').some(t =>
