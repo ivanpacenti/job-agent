@@ -6,7 +6,7 @@ import sqlite3
 import re
 
 from .config import ROOT
-from .services import approval
+from .services import approval, forms
 from .services.browser import launch
 from .persistence.reviews import profile
 from .services.forms import destination, fill, wait_ready, diagnostics
@@ -55,7 +55,7 @@ def inspect_form(url):
         browser = launch(pw,headless=True)
         page = browser.new_page(service_workers='block')
         try:
-            page.goto(url, wait_until='domcontentloaded', timeout=30000)
+            url,_=forms.open_form(page,url)
             wait_ready(page,url,timeout=20)
         except (Error,ValueError) as exc:
             print('Verifica incompleta',str(exc) if isinstance(exc,ValueError) else type(exc).__name__)

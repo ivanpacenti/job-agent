@@ -112,3 +112,21 @@ class BrowserMatrix(unittest.TestCase):
             self.assertFalse(page.get_by_label('Salary').input_value())
             page.close()
             browser.close()
+
+
+class PublicMarkup(unittest.TestCase):
+    def test_file_captions(self):
+        for ident,caption,expected in [('resume','Attach','resume'),('cover_letter','Attach','letter'),
+                ('resume',"Resume/CV ATTACH RESUME/CVCouldn't auto-read resume.",'resume'),
+                ('other','Attach',None),('resume','Cover letter',None)]:
+            self.assertEqual(schema.identify(dict(type='file',id=ident,labels=[caption])),expected)
+
+    def test_linked_form(self):
+        from unittest.mock import Mock
+        page=Mock(url='https://jobs.smartrecruiters.com/Example/123-role')
+        target='https://jobs.smartrecruiters.com/oneclick-ui/company/Example/publication/'+'a'*36
+        links=page.locator.return_value.evaluate_all
+        links.return_value=[target,target+'?trk=1',target.replace('Example','Other')]
+        self.assertEqual(forms.open_form(page,page.url)[0],target)
+        links.return_value=[target,target.replace('a'*36,'b'*36)]
+        self.assertEqual(forms.open_form(page,page.url)[0],page.url)

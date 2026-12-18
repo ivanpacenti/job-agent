@@ -79,7 +79,7 @@ def inspect_many(args):
                 approval.check_job(job)
                 url=forms.application_url(job.get('source_url') or job.get('url') or '')
                 print(ident,portal(url),job['company'],job['title'],flush=True)
-                page.goto(url,wait_until='domcontentloaded',timeout=25000)
+                url,_=forms.open_form(page,url,25000)
                 forms.wait_ready(page,url,timeout=12)
                 print('Diagnostica',forms.diagnostics(page,url),flush=True)
             except (ValueError,Error) as exc:
@@ -130,7 +130,9 @@ def response(client, job, md, question, limit):
 
 
 def prepare(page,url,job,md,values,args,client,dest,token,check):
-    page.goto(url,wait_until='domcontentloaded',timeout=30000)
+    url,response=forms.open_form(page,url)
+    if response and not response.ok:
+        raise ValueError(f'Portale HTTP {response.status}')
     forms.wait_ready(page,url)
     check()
     print('Compilati',forms.fill(page,url,values,allow_empty=True))

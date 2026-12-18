@@ -16,7 +16,7 @@ EXAMPLES = {
 
 def probe(page, url):
     result = {}
-    response = page.goto(url, wait_until='domcontentloaded', timeout=25000)
+    url,response = forms.open_form(page,url,25000)
     result['http'] = response.status if response else None
     if page.url != url:
         return dict(result, status='redirect')

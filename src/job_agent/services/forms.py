@@ -24,6 +24,8 @@ def application_url(url):
     if re.fullmatch(r'[a-z0-9-]+\.wd[0-9]+\.myworkdayjobs\.com', host):
         pattern, suffix = rf'(?:/[a-z]{{2}}-[A-Z]{{2}})?/{SLUG}/job/(?:{SLUG}/)*{SLUG}', '/apply'
     path = parsed.path.rstrip('/')
+    if host=='jobs.smartrecruiters.com' and re.fullmatch(rf'/oneclick-ui/company/{SLUG}/publication/{IDENT}',path):
+        pattern=rf'/oneclick-ui/company/{SLUG}/publication/{IDENT}'
     if suffix:
         path = path.removesuffix(suffix)
     if parsed.scheme != 'https' or not pattern or not re.fullmatch(pattern, path):
@@ -54,13 +56,41 @@ def scope(page):
     return schema.application_region(page)
 
 
+def open_form(page,url,timeout=30000):
+    response=page.goto(url,wait_until='domcontentloaded',timeout=timeout)
+    if response and not response.ok:
+        return url,response
+    if (page.url!=url or urlsplit(url).hostname!='jobs.smartrecruiters.com'
+            or '/oneclick-ui/' in url or isinstance(url,ConfirmedSite)):
+        return url,response
+    company=urlsplit(url).path.split('/')[1]
+    prefix='https://jobs.smartrecruiters.com/oneclick-ui/company/'+company+'/publication/'
+    links=page.locator('a[href*="/oneclick-ui/"]')
+    if not links.count():
+        page.wait_for_timeout(1200)
+    targets=set()
+    for link in links.evaluate_all('els => els.map(e=>e.href)'):
+        path=link.split('?')[0].split('#')[0]
+        if path.startswith(prefix) and re.fullmatch(IDENT,path[len(prefix):]):
+            targets.add(path)
+    if len(targets)!=1 or page.url!=url:
+        return url,response
+    target=application_url(targets.pop())
+    return target,page.goto(target,wait_until='domcontentloaded',timeout=timeout)
+
+
 def check_page(page, url):
     if page.url != url or (not isinstance(url, ConfirmedSite) and application_url(url) != url) or scope(page).count() != 1:
         raise ValueError('Form o indirizzo diverso da quello previsto')
     if isinstance(url,ConfirmedSite) and not schema.plausible(schema.resolve(schema.scan(scope(page)))):
         raise ValueError('Non riconosco una candidatura sul dominio personalizzato')
-    if page.locator('input[type=password], [data-sitekey]:visible, [class*="captcha" i]:visible:not(.grecaptcha-badge), iframe:visible:not(.grecaptcha-badge iframe)').count():
-        raise ValueError('Controllo di accesso o frame visibile. Procedi manualmente')
+    if page.locator('input[type=password], [data-sitekey]:visible:not(.grecaptcha-badge), [class*="captcha" i]:visible:not(.grecaptcha-badge, .grecaptcha-badge *)').count():
+        raise ValueError('Controllo di accesso visibile. Procedi manualmente')
+    # Never enter embedded frames. Only tolerate the separate LinkedIn widget
+    # and passive badge. Interactive challenges and unknown frames stop entry.
+    frames=page.locator('iframe:visible:not(.grecaptcha-badge iframe)')
+    if frames.count() and frames.evaluate_all('els => els.some(e => e.title !== "LinkedIn Embedded Content")'):
+        raise ValueError('Frame visibile da verificare manualmente')
 
 
 CONTACTS = [key for key in schema.TYPES if key not in ('resume','letter')]

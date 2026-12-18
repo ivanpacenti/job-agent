@@ -42,6 +42,10 @@ def identify(item):
         x = re.sub(r' (?:optional|required|obbligatorio|facoltativo|valgfri|pflichtfeld|pdf|pdf doc docx)$','',x)
         x = re.sub(r'^(?:upload |attach |your |upload your |attach your )','',x)
         return KEYS.get(x)
+    if item['type']=='file':
+        # The provider may wrap the upload control in a live status message.
+        labels = ['resume' if x.startswith('resume cv attach resume cv') else x
+                  for x in labels if x not in ('attach','upload','choose file','upload file')]
     explicit = {key(x) for x in labels}
     if labels and None in explicit:
         return None
