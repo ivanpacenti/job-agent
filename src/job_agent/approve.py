@@ -7,6 +7,7 @@ import re
 
 from .config import ROOT
 from .services import approval
+from .services.browser import launch
 from .persistence.reviews import profile
 from .services.forms import destination, attach, fill, remaining, wait_ready, diagnostics
 
@@ -51,7 +52,7 @@ def inspect_form(url):
     """No profile, approval, form edits or uploads."""
     from playwright.sync_api import sync_playwright, Error
     with sync_playwright() as pw:
-        browser = pw.chromium.launch(headless=True)
+        browser = launch(pw,headless=True)
         page = browser.new_page(service_workers='block')
         try:
             page.goto(url, wait_until='domcontentloaded', timeout=30000)
@@ -127,7 +128,7 @@ def main():
     if not args.fill or answer!='APPROVO':
         return
     with sync_playwright() as pw:
-        browser=pw.chromium.launch(headless=False)
+        browser=launch(pw,headless=False)
         page=browser.new_page()
         page.goto(url,wait_until='domcontentloaded',timeout=30000)
         from playwright.sync_api import Error
