@@ -22,6 +22,12 @@ class Recognition(unittest.TestCase):
                 forms.destination(base,url)
         self.assertEqual(forms.destination(base,base),base)
 
+    def test_autocomplete_tokens(self):
+        for token,key in [('given-name','first'),('family-name','last'),('section-a given-name','first'),
+                          ('country-name','country'),('additional-name',None),('organization',None)]:
+            self.assertEqual(schema.identify(dict(type='text',auto=token)),key)
+        self.assertFalse(schema.plausible({'email'}))
+
     def test_signals(self):
         for value,key in [('First Name *','first'),('lastName','last'),('Efternavn','last'),
                           ('GitHub URL','github'),('Prénom','first'),('Città','city'),

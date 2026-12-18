@@ -47,15 +47,35 @@ def extras(contact, md, path):
     return result
 
 
+def inspect_form(url):
+    """No profile, approval, form edits or uploads."""
+    from playwright.sync_api import sync_playwright, Error
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(headless=True)
+        page = browser.new_page(service_workers='block')
+        try:
+            page.goto(url, wait_until='domcontentloaded', timeout=30000)
+            wait_ready(page,url,timeout=20)
+        except (Error,ValueError) as exc:
+            print('Verifica incompleta',str(exc) if isinstance(exc,ValueError) else type(exc).__name__)
+        finally:
+            if not page.is_closed():
+                print('Diagnostica',diagnostics(page,url))
+            browser.close()
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('id')
     parser.add_argument('--fill',action='store_true')
+    parser.add_argument('--inspect',action='store_true',help='Esamina solo i campi senza leggere il profilo o compilare')
     parser.add_argument('--attach',action='store_true',help='Carica CV e cover letter approvati. Il portale può riceverli subito.')
     parser.add_argument('--site',metavar='HTTPS_URL',help='Pagina di candidatura sul dominio originale da verificare prima di APPROVO')
     args=parser.parse_args()
-    if args.site and not args.fill:
-        parser.error('--site richiede --fill')
+    if args.inspect and (args.fill or args.attach):
+        parser.error('--inspect non consente compilazione o allegati')
+    if args.site and not (args.fill or args.inspect):
+        parser.error('--site richiede --fill o --inspect')
     if args.attach and not args.fill:
         parser.error('--attach richiede --fill')
     with closing(sqlite3.connect((ROOT/'data/jobs.db').as_uri()+'?mode=ro',uri=True)) as db:
@@ -64,6 +84,9 @@ def main():
         if not row:
             parser.error('Offerta assente')
         job=dict(row)
+    stored=job.get('source_url') or job.get('url') or ''
+    if args.inspect:
+        return inspect_form(destination(stored,args.site))
     cv,_=profile()
     dest,token=approval.review(ROOT/'applications',job,cv)
     version=approval.active(dest)
@@ -74,7 +97,7 @@ def main():
         print(path)
     print((version/'review/Verification_Quality.md').read_text())
     if args.fill:
-        url=destination(job.get('source_url') or job.get('url') or '',args.site)
+        url=destination(stored,args.site)
         contact=json.loads((ROOT/'profile/profile.json').read_text())
         values=dict(name=cv.splitlines()[0].strip(),phone=contact['phone'],email=contact['email'])
         md=(version/'internal/CV.md').read_text()

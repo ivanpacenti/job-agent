@@ -45,12 +45,13 @@ def identify(item):
     explicit = {key(x) for x in labels}
     if labels and None in explicit:
         return None
-    auto = norm(item.get('auto')).split()
+    auto = (item.get('auto') or '').lower().split()
     hints = {key(re.sub(r'^(?:applicant|candidate|application|personal info|systemfield|user|contact) ', '', x)) for x in ids}
-    if auto and auto[-1] in ('tel','email','name'):
-        hints.add({'tel':'phone','email':'email','name':'name'}[auto[-1]])
-    else:
-        hints.add(key(' '.join(auto[-2:])) or key(' '.join(auto)))
+    if auto:
+        token = auto[-1]
+        hints.add({'tel':'phone','email':'email','name':'name','given-name':'first',
+                   'family-name':'last','address-level2':'city','country-name':'country',
+                   'country':'country'}.get(token))
     candidates = (explicit | hints) - {None}
     if not candidates and not labels and item['type']!='file':
         candidates = {key(norm(item.get('placeholder')))} - {None}
@@ -92,6 +93,11 @@ def scan(region):
     return region.locator(SELECTOR).evaluate_all(SCAN)
 
 
+def plausible(keys):
+    return ('email' in keys and bool(set(keys) & {'name','first','last','resume'})
+            or 'resume' in keys and bool(set(keys) & {'name','first','last','linkedin'}))
+
+
 def application_region(page):
     # Prefer the unique application among search, newsletter and parser forms.
     for selector in ('form','[role=form]','main','body'):
@@ -100,7 +106,7 @@ def application_region(page):
             if selector!='form' and region.locator('form').count():
                 continue
             keys = resolve(scan(region))
-            if 'email' in keys and keys.keys() & {'name','first','last','resume'}:
+            if plausible(keys):
                 candidates.append(region)
         if len(candidates)==1:
             return candidates[0]

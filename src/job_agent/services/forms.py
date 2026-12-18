@@ -57,6 +57,8 @@ def scope(page):
 def check_page(page, url):
     if page.url != url or (not isinstance(url, ConfirmedSite) and application_url(url) != url) or scope(page).count() != 1:
         raise ValueError('Form o indirizzo diverso da quello previsto')
+    if isinstance(url,ConfirmedSite) and not schema.plausible(schema.resolve(schema.scan(scope(page)))):
+        raise ValueError('Non riconosco una candidatura sul dominio personalizzato')
     if page.locator('input[type=password], [data-sitekey]:visible, [class*="captcha" i]:visible:not(.grecaptcha-badge), iframe:visible:not(.grecaptcha-badge iframe)').count():
         raise ValueError('Controllo di accesso o frame visibile. Procedi manualmente')
 
