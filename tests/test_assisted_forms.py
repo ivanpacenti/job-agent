@@ -13,6 +13,24 @@ from job_agent.services import forms
 
 
 class Assisted(TestCase):
+    def test_profile_contacts(self):
+        from job_agent.approve import extras, linkedin_url
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp)/'linkedin.txt'
+            md = '# Example\nCopenhagen, Denmark | e@example.org | 333\n## Experience'
+            with patch('builtins.input',return_value='linkedin.com/in/example/?utm_source=test') as ask:
+                values = extras({},md,path)
+                self.assertEqual(values,dict(location='Copenhagen, Denmark',linkedin='https://www.linkedin.com/in/example/'))
+                self.assertEqual(extras({},md,path),values)
+                ask.assert_called_once()
+            self.assertFalse(linkedin_url('https://linkedin.com.example.net/in/demo'))
+            self.assertEqual(extras(dict(location='Aarhus, Denmark'),md,path)['location'],'Aarhus, Denmark')
+
+    def test_location_matching(self):
+        self.assertTrue(forms.same_place('Copenhagen, Capital Region, Denmark','Copenhagen, Denmark'))
+        self.assertFalse(forms.same_place('Copenhagen, NY, USA','Copenhagen, Denmark'))
+        self.assertFalse(forms.same_place('Copenhagen','Copenhagen, Denmark'))
+
     def test_routes(self):
         for route in ['jobs.lever.co/Example/'+'a'*36+'/apply',
                       'job-boards.greenhouse.io/Firm/jobs/1234',
@@ -154,6 +172,15 @@ class Assisted(TestCase):
             page.evaluate("document.querySelector('iframe').style.display='block'")
             with self.assertRaises(ValueError):
                 forms.check_page(page,url)
+            page.set_content("""<form><label>Linkedin<input type=url></label>
+                <label>GitHub<input type=url></label>
+                <label>Location<input role=combobox aria-controls=cities></label>
+                <div role=listbox id=cities><div role=option onclick="window.picked=true">Copenhagen, Denmark</div></div>
+                <button>Submit</button></form>""")
+            values=dict(linkedin='https://www.linkedin.com/in/demo/',location='Copenhagen, Denmark')
+            self.assertEqual(forms.fill(page,url,values),['linkedin','location'])
+            self.assertTrue(page.evaluate('window.picked'))
+            self.assertEqual(page.get_by_label('GitHub').input_value(),'')
             page.reload()
             self.assertEqual(forms.fill(page,url,dict(first='Ivan',last='P')),['first'])
             self.assertEqual(page.get_by_label('Last name').input_value(),'old')

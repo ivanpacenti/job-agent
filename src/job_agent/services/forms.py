@@ -75,13 +75,17 @@ CONTACTS = [
     ('phone', '(?:mobile |contact )?phone(?: number)?', ('text', 'tel')),
     ('first', 'first name|given name', ('text',)),
     ('last', 'last name|family name|surname', ('text',)),
+    ('linkedin', 'linkedin(?: profile)?(?: url| link)?', ('url','text')),
+    ('location', '(?:current )?location|city of residence', ('text','search')),
 ]
 
 
 def field(page, key, pattern):
     form = scope(page)
     node = form.get_by_label(label(pattern))
-    if ashby(page) and key in ('name','email','phone','resume') and (node.count()==0 or key=='resume'):
+    if key=='location' and node.count()==0 and ashby(page):
+        node = form.get_by_role('combobox', name=label(pattern))
+    if ashby(page) and key in ('name','email','phone','resume','linkedin','location') and (node.count()==0 or key=='resume'):
         system = form.locator(f'input[id="_systemfield_{key}"], input[name="_systemfield_{key}"]')
         if system.count():
             return system
@@ -139,6 +143,42 @@ def wait_ready(page, url, *, timeout=45):
     raise ValueError('Nessun form stabile con campi riconosciuti entro il tempo previsto')
 
 
+def same_place(option, location):
+    def parts(value):
+        return [' '.join(x.casefold().split()) for x in value.split(',')]
+    expected = parts(location)
+    result = parts(option)
+    if result == expected:
+        return True
+    return (len(expected)==2 and len(result)==3 and result[0]==expected[0]
+            and result[-1]==expected[-1] and bool(result[1]))
+
+
+def enter_location(page, url, node, value):
+    from time import monotonic
+    node.fill(value, timeout=3000)
+    options = page.locator('[role=listbox]:visible [role=option]:visible')
+    end = monotonic()+4
+    while monotonic()<end:
+        lists = page.locator('[role=listbox]:visible')
+        controls = node.get_attribute('aria-controls') or node.get_attribute('aria-owns')
+        if lists.count()==1 and controls and lists.first.get_attribute('id') not in controls.split():
+            return False
+        labels = options.all_inner_texts() if lists.count()==1 else []
+        if labels:
+            matches = [x for x in labels if same_place(x,value)]
+            if len(matches)==1:
+                check_page(page,url)
+                choice = options.filter(has_text=re.compile(r'^\s*'+re.escape(matches[0])+r'\s*$'))
+                if choice.count()==1 and choice.evaluate("e => !e.closest('button,a,input,[aria-disabled=true]')"):
+                    choice.click(timeout=2000)
+                    return True
+            return False
+        page.wait_for_timeout(200)
+    return (node.get_attribute('role')!='combobox' and not node.get_attribute('aria-autocomplete')
+            and not node.get_attribute('aria-expanded') and node.input_value()==value)
+
+
 def fill(page, url, values, *, allow_empty=False):
     check_page(page, url)
     fields = []
@@ -152,7 +192,12 @@ def fill(page, url, values, *, allow_empty=False):
             continue
         check_page(page, url)
         if not node.input_value():
-            node.fill(values[key], timeout=3000)
+            if key=='location':
+                if not enter_location(page,url,node,values[key]):
+                    print('Location da confermare manualmente nel menu.')
+                    continue
+            else:
+                node.fill(values[key], timeout=3000)
             fields.append(key)
     if not fields and not allow_empty:
         raise ValueError('Nessun campo supportato vuoto. Procedi manualmente')

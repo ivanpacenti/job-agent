@@ -3,11 +3,48 @@ import argparse
 from contextlib import closing
 import json
 import sqlite3
+import re
 
 from .config import ROOT
 from .services import approval
 from .persistence.reviews import profile
 from .services.forms import application_url, attach, fill, remaining, wait_ready, diagnostics
+
+
+def linkedin_url(value):
+    value = value.strip()
+    if not value.startswith('https://'):
+        value = 'https://' + value
+    match = re.fullmatch(r'https://(?:[a-z]{2,3}\.)?linkedin\.com/in/([\w%-]+)/?(?:[?#].*)?', value, re.I)
+    return 'https://www.linkedin.com/in/'+match[1]+'/' if match else ''
+
+
+def extras(contact, md, path):
+    result = {}
+    lines = md.split('## ',1)[0].splitlines()
+    location = contact.get('location') or contact.get('city')
+    if not location and len(lines)>1 and '|' in lines[1]:
+        location = lines[1].split('|')[0].strip()
+    if isinstance(location,str) and location.strip() and '@' not in location and not any(c.isdigit() for c in location):
+        result['location'] = location.strip()
+    link = contact.get('linkedin') or contact.get('linkedin_url') or contact.get('linkedIn')
+    if not link and path.is_file():
+        link = path.read_text().strip()
+    normalized = linkedin_url(link) if isinstance(link,str) else ''
+    if not normalized:
+        while True:
+            raw = input('URL del profilo LinkedIn (salvato localmente, Invio per saltare) ').strip()
+            if not raw:
+                break
+            normalized = linkedin_url(raw)
+            if normalized:
+                path.write_text(normalized)
+                path.chmod(0o600)
+                break
+            print('Formato richiesto https://www.linkedin.com/in/nome-profilo/')
+    if normalized:
+        result['linkedin'] = normalized
+    return result
 
 
 def main():
@@ -40,6 +77,7 @@ def main():
         md=(version/'internal/CV.md').read_text()
         if not all(x.strip() and x.casefold() in md.split('## ',1)[0].casefold() for x in values.values()):
             raise ValueError('I contatti non coincidono con il CV')
+        values.update(extras(contact,md,ROOT/'profile/linkedin.txt'))
         parts=values['name'].split()
         if len(parts)==2:
             values.update(first=parts[0],last=parts[1])
