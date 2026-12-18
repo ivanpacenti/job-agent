@@ -56,7 +56,7 @@ if __name__=='__main__':
             try:
                 result=probe(page,forms.application_url(source))
             except (ValueError,Error) as exc:
-                result=dict(status=type(exc).__name__)
+                result=dict(status=type(exc).__name__,reason=str(exc).splitlines()[0][:130])
             finally:
                 page.context.close()
             print('PORTAL_RESULT',platform,json.dumps(result),round(monotonic()-start,1),flush=True)

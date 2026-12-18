@@ -130,9 +130,9 @@ def response(client, job, md, question, limit):
 
 
 def prepare(page,url,job,md,values,args,client,dest,token,check):
-    url,response=forms.open_form(page,url)
-    if response and not response.ok:
-        raise ValueError(f'Portale HTTP {response.status}')
+    url,navigation=forms.open_form(page,url)
+    if navigation and not navigation.ok:
+        raise ValueError(f'Portale HTTP {navigation.status}')
     forms.wait_ready(page,url)
     check()
     print('Compilati',forms.fill(page,url,values,allow_empty=True))
