@@ -75,7 +75,9 @@ class Assisted(TestCase):
             nodes = {'Resume':MagicMock(),'Cover letter':MagicMock()}
             for node in nodes.values():
                 node.count.return_value = 1
-            form.get_by_label.side_effect = lambda regex: next(v for k,v in nodes.items() if regex.fullmatch(k))
+            lookup = patch.object(forms,'field',side_effect=lambda _,key:nodes[{'resume':'Resume','letter':'Cover letter'}[key]])
+            lookup.start()
+            self.addCleanup(lookup.stop)
             with (patch.object(forms.approval,'active',return_value=root),
                   patch.object(forms.approval,'require_approval',return_value='ok')):
                 with self.assertRaises(ValueError):
@@ -94,21 +96,18 @@ class Assisted(TestCase):
                 for node in nodes.values():
                     node.set_input_files.assert_called_once()
 
-    def test_ashby_scope_without_native_form(self):
-        page = MagicMock(url='https://jobs.ashbyhq.com/example/'+'a'*36+'/application')
-        empty, name, email, main, partial = [MagicMock() for _ in range(5)]
+    def test_scope_without_native_form(self):
+        page, empty, main = MagicMock(), MagicMock(), MagicMock()
         empty.count.return_value=0
-        empty.filter.return_value=empty
-        main.filter.return_value=partial
-        partial.filter.return_value=main
+        empty.all.return_value=[]
         main.locator.return_value=empty
-        for item in (main,name,email):
-            item.count.return_value=1
-        page.locator.side_effect=lambda css: {'main':main,'input[id="_systemfield_name"]:visible':name,
-                                              'input[id="_systemfield_email"]:visible':email}.get(css,empty)
-        self.assertIs(forms.scope(page),main)
-        name.count.return_value=2
-        self.assertIs(forms.scope(page),empty)
+        page.locator.return_value=empty
+        empty.all.return_value=[main]
+        items=[dict(type='text',id='_systemfield_name'),dict(type='email',id='_systemfield_email')]
+        with patch.object(forms.schema,'scan',return_value=items):
+            self.assertIs(forms.scope(page),main)
+            items.append(items[0])
+            self.assertEqual(forms.scope(page).count(),0)
 
     def test_wait_for_late_fields(self):
         url = 'https://jobs.ashbyhq.com/example/'+'a'*36+'/application'
@@ -122,7 +121,8 @@ class Assisted(TestCase):
         form.locator.return_value=empty
         form.get_by_label.side_effect=lambda regex: email if clock[0]>=12 and regex.fullmatch('Email') else empty
         email.count.return_value=1
-        with patch('time.monotonic',side_effect=lambda: clock[0]):
+        with patch('time.monotonic',side_effect=lambda: clock[0]), patch.object(
+                forms.schema,'scan',side_effect=lambda _: [dict(type='email',name='email')] if clock[0]>=12 else []):
             with self.assertRaises(ValueError):
                 forms.wait_ready(page,url,timeout=2)
             forms.wait_ready(page,url)
@@ -168,7 +168,7 @@ class Assisted(TestCase):
                   patch.object(forms.approval,'require_approval',return_value='ok')):
                 self.assertEqual(forms.attach(page,url,root,'ok'),['Ivan_CV.pdf'])
             self.assertFalse(page.locator('#parser').input_value())
-            self.assertEqual(forms.diagnostics(page,url)['cv_ashby'],1)
+            self.assertIn('resume',forms.diagnostics(page,url)['riconosciuti'])
             page.evaluate("document.querySelector('iframe').style.display='block'")
             with self.assertRaises(ValueError):
                 forms.check_page(page,url)

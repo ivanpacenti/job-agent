@@ -1,0 +1,80 @@
+"""Network-isolated application scenarios. Never load a third-party page."""
+import os
+import unittest
+
+from job_agent.services import forms, form_fields as schema
+
+
+class Recognition(unittest.TestCase):
+    def test_conflicts_and_duplicates(self):
+        for item in [dict(labels=['Recruiter Email'],auto='email'),
+                     dict(labels=['Name'],id='firstName'),dict(name='email',section='References'),
+                     dict(auto='email',hidden=True),dict(name='name',disabled=True),
+                     dict(labels=['Desired Location']), dict(labels=['Full name'],section='Emergency contact')]:
+            self.assertIsNone(schema.identify(dict(type='text',**item)),item)
+        self.assertEqual(schema.resolve([dict(type='text',auto='email')]*2),{})
+
+    def test_destinations(self):
+        base='https://careers.example.org/jobs/42'
+        for url in ['https://careers.example.org.evil.org/jobs','http://careers.example.org/apply',
+                    'https://other.example.org/apply','https://me@careers.example.org/apply']:
+            with self.assertRaises(ValueError):
+                forms.destination(base,url)
+        self.assertEqual(forms.destination(base,base),base)
+
+    def test_signals(self):
+        for value,key in [('First Name *','first'),('lastName','last'),('Efternavn','last'),
+                          ('GitHub URL','github'),('Prénom','first'),('Città','city'),
+                          ('Correo electrónico','email'),('Lebenslauf','resume'),('LinkedIn Profile','linkedin')]:
+            self.assertEqual(schema.identify(dict(type='file' if key=='resume' else 'text',labels=[value])),key)
+
+
+@unittest.skipUnless(os.getenv('TEST_CHROMIUM'),'Run scripts/test_browser.py')
+class BrowserMatrix(unittest.TestCase):
+    def test_distinct_layouts(self):
+        from playwright.sync_api import sync_playwright
+        values=dict(first='Test',last='Person',name='Test Person',email='test@example.org',
+                    github='https://github.com/example',phone='123',country='Denmark')
+        custom='https://careers.example.org/jobs/42'
+        cases=[
+            ('https://jobs.lever.co/demo/'+'a'*36+'/apply',
+             '<form><input autocomplete="given-name"><input autocomplete="family-name"><input autocomplete=email></form>',
+             ['first','last','email']),
+            ('https://job-boards.greenhouse.io/demo/jobs/123',
+             '<form><input name="newsletter"></form><form><input id="first_name"><input id="last_name"><input id="email"><label>GitHub URL<input type=url></label></form>',
+             ['first','last','email','github']),
+            ('https://jobs.smartrecruiters.com/demo/123-role',
+             '<main><label>Navn<input></label><label>E-mail<input></label><label>Telefonnummer<input type=tel></label></main>',
+             ['name','email','phone']),
+            ('https://demo.wd5.myworkdayjobs.com/en-US/Demo/job/City/Job_123/apply',
+             '<form><input data-automation-id="firstName"><input data-automation-id="lastName"><input aria-label="Email Address"><select aria-label="Country"><option value="">Select</option><option>Denmark</option></select></form>',
+             ['first','last','email','country']),
+            (forms.destination(custom,custom),
+             '<div role=form><span id=f>Nome</span><input aria-labelledby=f><label>Cognome<input></label><input placeholder="Indirizzo email"></div>',
+             ['first','last','email']),
+            ('https://jobs.ashbyhq.com/demo/'+'b'*36+'/application',
+             '<main><input id="_systemfield_name"><input id="_systemfield_email"><input name=phone value=existing><input name=phone type=hidden></main>',
+             ['name','email'])]
+        with sync_playwright() as pw:
+            browser=pw.chromium.launch(executable_path=os.environ['TEST_CHROMIUM'])
+            for url,html,expected in cases:
+                with self.subTest(url=url):
+                    page=browser.new_page()
+                    page.route('**/*',lambda route: route.fulfill(content_type='text/html',body=html))
+                    page.goto(url)
+                    page.evaluate("""() => {
+                        window.sent=false;
+                        document.addEventListener('submit',e=>{window.sent=true;e.preventDefault()});
+                        document.querySelector('form,main,[role=form]').insertAdjacentHTML('beforeend',
+                            '<input aria-label="Salary"><input type="checkbox" required><button type="submit">Submit</button>');
+                    }""")
+                    forms.wait_ready(page,url,timeout=5)
+                    self.assertCountEqual(forms.fill(page,url,values),expected)
+                    for key in expected:
+                        self.assertEqual(forms.field(page,key).input_value(),values[key])
+                    self.assertEqual(forms.fill(page,url,values,allow_empty=True),[])
+                    self.assertFalse(page.get_by_label('Salary').input_value())
+                    self.assertFalse(page.locator('[type=checkbox]').is_checked())
+                    self.assertFalse(page.evaluate('window.sent'))
+                    page.close()
+            browser.close()

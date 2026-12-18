@@ -134,7 +134,11 @@ class Browser(unittest.TestCase):
             field.input_value.return_value=''
         email.count.return_value=2
         phone.input_value.return_value='existing'
-        form.get_by_label.side_effect=[name,email,phone]
+        from unittest.mock import patch
+        name.input_value.side_effect=['','Example']
+        resolver=patch('job_agent.services.forms.field',side_effect=[name,email,phone])
+        resolver.start()
+        self.addCleanup(resolver.stop)
         self.assertEqual(fill(page,url,dict(name='Example',email='a@b.c',phone='123')),['name'])
         name.fill.assert_called_once()
         email.fill.assert_not_called()

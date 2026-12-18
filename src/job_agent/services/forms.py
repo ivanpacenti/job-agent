@@ -2,7 +2,7 @@
 import re
 from urllib.parse import urlsplit
 
-from . import approval
+from . import approval, form_fields as schema
 
 SLUG = r'[A-Za-z0-9_-]+'
 IDENT = r'[A-Fa-f0-9-]{36}'
@@ -31,84 +31,53 @@ def application_url(url):
     return 'https://' + host + path + suffix
 
 
-def ashby(page):
-    return page.url.startswith('https://jobs.ashbyhq.com/')
+class ConfirmedSite(str):
+    """Exact address shown for approval, valid for one CLI invocation."""
+
+
+def destination(stored, manual=None):
+    if not manual:
+        return application_url(stored)
+    parsed = urlsplit(manual)
+    if (parsed.scheme!='https' or not parsed.hostname or parsed.hostname!=urlsplit(stored).hostname
+            or not re.fullmatch(r'[a-zA-Z0-9.-]+',parsed.netloc)
+            or not re.fullmatch(r'[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}',parsed.netloc)
+            or parsed.fragment or '\\' in manual or any(c.isspace() for c in manual)):
+        raise ValueError('Usa un URL HTTPS sullo stesso dominio dell’annuncio, senza frammenti')
+    return ConfirmedSite(manual)
 
 
 def scope(page):
     forms = page.locator('form')
-    if not ashby(page):
-        return forms
-    # Some Ashby pages render a separate resume parser or no native form.
-    # Require the two system fields together in one unambiguous container.
     if forms.count()==1:
         return forms
-    name = page.locator('input[id="_systemfield_name"]:visible')
-    email = page.locator('input[id="_systemfield_email"]:visible')
-    if not name.count():
-        name = page.get_by_label(label('(?:full )?name'))
-    if not email.count():
-        email = page.get_by_label(label('e-?mail(?: address)?'))
-    if name.count()!=1 or email.count()!=1:
-        return forms
-    for selector in ('form','[role=form]','main','#root','body'):
-        region = page.locator(selector).filter(has=name).filter(has=email)
-        if region.count()==1 and (selector=='form' or not region.locator('form').count()):
-            return region
-    return forms
+    return schema.application_region(page)
 
 
 def check_page(page, url):
-    if page.url != url or application_url(url) != url or scope(page).count() != 1:
+    if page.url != url or (not isinstance(url, ConfirmedSite) and application_url(url) != url) or scope(page).count() != 1:
         raise ValueError('Form o indirizzo diverso da quello previsto')
     if page.locator('input[type=password], [data-sitekey]:visible, [class*="captcha" i]:visible:not(.grecaptcha-badge), iframe:visible:not(.grecaptcha-badge iframe)').count():
         raise ValueError('Controllo di accesso o frame visibile. Procedi manualmente')
 
 
-def label(pattern):
-    return re.compile(r'^\s*(?:' + pattern + r')\s*:?\s*\*?\s*$', re.I)
+CONTACTS = [key for key in schema.TYPES if key not in ('resume','letter')]
 
 
-CONTACTS = [
-    ('name', '(?:full )?name', ('text',)),
-    ('email', 'e-?mail(?: address)?', ('text', 'email')),
-    ('phone', '(?:mobile |contact )?phone(?: number)?', ('text', 'tel')),
-    ('first', 'first name|given name', ('text',)),
-    ('last', 'last name|family name|surname', ('text',)),
-    ('linkedin', 'linkedin(?: profile)?(?: url| link)?', ('url','text')),
-    ('location', '(?:current )?location|city of residence', ('text','search')),
-]
-
-
-def field(page, key, pattern):
-    form = scope(page)
-    node = form.get_by_label(label(pattern))
-    if key=='location' and node.count()==0 and ashby(page):
-        node = form.get_by_role('combobox', name=label(pattern))
-    if ashby(page) and key in ('name','email','phone','resume','linkedin','location') and (node.count()==0 or key=='resume'):
-        system = form.locator(f'input[id="_systemfield_{key}"], input[name="_systemfield_{key}"]')
-        if system.count():
-            return system
-        if key=='resume':
-            # Avoid the separate autofill-from-resume input.
-            exact = form.get_by_label(label('resume|résumé|cv|resume / cv'))
-            if exact.count()==1:
-                return exact
-            return system
-
-    return node
+def field(page, key):
+    return schema.locate(scope(page),key)
 
 
 def diagnostics(page, url):
+    region = scope(page)
+    items = schema.scan(region) if region.count()==1 else []
+    keys = schema.resolve(items)
     return dict(indirizzo_atteso=page.url == url, form=page.locator('form').count(),
-                ambiti=scope(page).count(), input_visibili=page.locator('input:visible').count(),
-                allegati=page.locator('input[type=file]').count(),
-                frame=page.locator('iframe').count(),
-                cv_ashby=field(page,'resume','resume').count() if ashby(page) else None,
-                tipi=page.locator('input,textarea').evaluate_all(
-                    "els => els.map(e=>e.type).filter(t=>t!=='hidden').slice(0,20)"),
-                riconosciuti=[key for key, pattern, _ in CONTACTS
-                              if field(page,key,pattern).count()==1])
+                ambiti=region.count(), input_visibili=page.locator('input:visible').count(),
+                allegati=page.locator('input[type=file]').count(), frame=page.locator('iframe').count(),
+                tipi=[item['type'] for item in items if not item['hidden']][:25],
+                riconosciuti=list(keys), ambigui=sorted({schema.identify(i) for i in items}
+                                                        -set(keys)-{None}))
 
 
 def wait_ready(page, url, *, timeout=45):
@@ -121,17 +90,13 @@ def wait_ready(page, url, *, timeout=45):
             raise ValueError('Indirizzo cambiato dopo il caricamento')
         form = scope(page)
         if form.count()==1 and form.is_visible() and not form.locator('[aria-busy=true]:visible').count() and form.get_attribute('aria-busy',timeout=1000)!='true':
-            ready = []
-            for key, pattern, _ in CONTACTS:
-                node = field(page,key,pattern)
-                if node.count()==1 and node.is_visible() and node.is_editable(timeout=1000):
-                    ready.append(key)
+            ready = list(schema.resolve(schema.scan(form)))
             files = form.locator('input[type=file]').count()
             signature = (ready, files, form.locator('input,textarea,select').count())
             if ready or files:
                 if last != signature:
                     stable = monotonic()
-                elif monotonic()-stable >= (1 if ready else 5):
+                elif monotonic()-stable >= (1 if set(ready) & set(CONTACTS) else 5):
                     check_page(page, url)
                     return
                 last = signature
@@ -182,22 +147,29 @@ def enter_location(page, url, node, value):
 def fill(page, url, values, *, allow_empty=False):
     check_page(page, url)
     fields = []
-    for key, pattern, kinds in CONTACTS:
+    for key in CONTACTS:
         if not values.get(key) or (key in ('first','last') and 'name' in fields):
             continue
-        node = field(page,key,pattern)
+        node = field(page,key)
         if node.count() != 1 or not node.is_visible() or not node.is_editable():
-            continue
-        if not node.evaluate("e => e.tagName === 'INPUT'") or (node.get_attribute('type') or 'text') not in kinds:
             continue
         check_page(page, url)
         if not node.input_value():
-            if key=='location':
+            if key=='country' and node.evaluate("e=>e.tagName==='SELECT'"):
+                options = node.locator('option:not(:disabled)').all_text_contents()
+                matches = [x for x in options if x.strip().casefold()==values[key].casefold()]
+                if len(matches)!=1:
+                    continue
+                node.select_option(label=matches[0],timeout=2500)
+            elif key in ('location','city'):
                 if not enter_location(page,url,node,values[key]):
                     print('Location da confermare manualmente nel menu.')
                     continue
             else:
                 node.fill(values[key], timeout=3000)
+            if key not in ('location','city','country') and node.input_value()!=values[key]:
+                print('Verifica campo',key)
+                continue
             fields.append(key)
     if not fields and not allow_empty:
         raise ValueError('Nessun campo supportato vuoto. Procedi manualmente')
@@ -212,12 +184,11 @@ def attach(page, url, dest, token):
     if len(cvs) != 1 or len(letters) > 1:
         raise ValueError('PDF ambigui')
     uploaded = []
-    for files, pattern in [(cvs, r'(?:(?:upload|attach) (?:your )?)?(?:cv|résumé|resume|curriculum vitae|resume\s*/\s*cv)'),
-                           (letters, r'(?:(?:upload|attach) (?:your )?)?cover letter(?: \(optional\))?')]:
+    for files, key in [(cvs,'resume'),(letters,'letter')]:
         check_page(page, url)
         if not files:
             continue
-        node = field(page,'resume' if files is cvs else 'letter',pattern)
+        node = field(page,key)
         if node.count() != 1 or not node.is_enabled():
             continue
         if not node.evaluate("""e => e.type === 'file' && e.tagName === 'INPUT'

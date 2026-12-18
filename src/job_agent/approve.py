@@ -8,7 +8,7 @@ import re
 from .config import ROOT
 from .services import approval
 from .persistence.reviews import profile
-from .services.forms import application_url, attach, fill, remaining, wait_ready, diagnostics
+from .services.forms import destination, attach, fill, remaining, wait_ready, diagnostics
 
 
 def linkedin_url(value):
@@ -52,7 +52,10 @@ def main():
     parser.add_argument('id')
     parser.add_argument('--fill',action='store_true')
     parser.add_argument('--attach',action='store_true',help='Carica CV e cover letter approvati. Il portale può riceverli subito.')
+    parser.add_argument('--site',metavar='HTTPS_URL',help='Pagina di candidatura sul dominio originale da verificare prima di APPROVO')
     args=parser.parse_args()
+    if args.site and not args.fill:
+        parser.error('--site richiede --fill')
     if args.attach and not args.fill:
         parser.error('--attach richiede --fill')
     with closing(sqlite3.connect((ROOT/'data/jobs.db').as_uri()+'?mode=ro',uri=True)) as db:
@@ -71,13 +74,22 @@ def main():
         print(path)
     print((version/'review/Verification_Quality.md').read_text())
     if args.fill:
-        url=application_url(job.get('source_url') or job.get('url') or '')
+        url=destination(job.get('source_url') or job.get('url') or '',args.site)
         contact=json.loads((ROOT/'profile/profile.json').read_text())
         values=dict(name=cv.splitlines()[0].strip(),phone=contact['phone'],email=contact['email'])
         md=(version/'internal/CV.md').read_text()
         if not all(x.strip() and x.casefold() in md.split('## ',1)[0].casefold() for x in values.values()):
             raise ValueError('I contatti non coincidono con il CV')
         values.update(extras(contact,md,ROOT/'profile/linkedin.txt'))
+        github=contact.get('github') or contact.get('github_url') or ''
+        if isinstance(github,str) and re.fullmatch(r'https://(?:www[.])?github[.]com/[A-Za-z0-9-]+/?',github):
+            values['github']=github
+        for key in ('city','country'):
+            value=contact.get(key)
+            if isinstance(value,str) and value.strip():
+                values[key]=value.strip()
+        if 'location' in values:
+            values.setdefault('city',values['location'].split(',')[0].strip())
         parts=values['name'].split()
         if len(parts)==2:
             values.update(first=parts[0],last=parts[1])
