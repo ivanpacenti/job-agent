@@ -76,6 +76,27 @@ class Assisted(TestCase):
                 for node in nodes.values():
                     node.set_input_files.assert_called_once()
 
+    def test_wait_for_late_fields(self):
+        url = 'https://jobs.ashbyhq.com/example/'+'a'*36+'/application'
+        page = MagicMock(url=url)
+        form, empty, email = MagicMock(), MagicMock(), MagicMock()
+        clock = [0.]
+        page.wait_for_timeout.side_effect = lambda ms: clock.__setitem__(0,clock[0]+ms/1000)
+        page.locator.side_effect = lambda selector: form if selector=='form' else empty
+        form.count.return_value=1
+        empty.count.return_value=0
+        form.locator.return_value=empty
+        form.get_by_label.side_effect=lambda regex: email if clock[0]>=12 and regex.fullmatch('Email') else empty
+        email.count.return_value=1
+        with patch('time.monotonic',side_effect=lambda: clock[0]):
+            with self.assertRaises(ValueError):
+                forms.wait_ready(page,url,timeout=2)
+            forms.wait_ready(page,url)
+            self.assertGreaterEqual(clock[0],13)
+            page.url='https://example.com/'
+            with self.assertRaises(ValueError):
+                forms.wait_ready(page,url)
+
     @skipUnless(os.getenv('TEST_CHROMIUM'), 'Set TEST_CHROMIUM for offline test')
     def test_no_submit(self):
         from playwright.sync_api import sync_playwright
@@ -96,6 +117,14 @@ class Assisted(TestCase):
               <label>Salary<input required></label><label>Consent<input type=checkbox required></label>
               <button type=submit>Submit</button></form>"""))
             page.goto(url)
+            page.set_content("""<form></form><script>
+                setTimeout(()=>document.querySelector('form').innerHTML =
+                '<input type=email id="_systemfield_email">', 500)
+                </script>""")
+            forms.wait_ready(page,url,timeout=6)
+            self.assertEqual(forms.fill(page,url,dict(email='demo@example.com')),['email'])
+            self.assertEqual(page.locator('input').input_value(),'demo@example.com')
+            page.reload()
             self.assertEqual(forms.fill(page,url,dict(first='Ivan',last='P')),['first'])
             self.assertEqual(page.get_by_label('Last name').input_value(),'old')
             with (patch.object(forms.approval,'active',return_value=root),

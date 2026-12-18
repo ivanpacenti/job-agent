@@ -7,7 +7,7 @@ import sqlite3
 from .config import ROOT
 from .services import approval
 from .persistence.reviews import profile
-from .services.forms import application_url, attach, fill, remaining
+from .services.forms import application_url, attach, fill, remaining, wait_ready, diagnostics
 
 
 def main():
@@ -58,17 +58,27 @@ def main():
         page=browser.new_page()
         page.goto(url,wait_until='domcontentloaded',timeout=30000)
         from playwright.sync_api import Error
-        try:
-            page.locator('form').first.wait_for(timeout=10000)
-            if approval.require_approval(dest)!=token:
-                raise ValueError('Versione cambiata')
-            print('Compilati',fill(page,url,values,allow_empty=True))
-            if args.attach:
-                print('File selezionati, controlla sul portale',attach(page,url,dest,token))
-            print('Campi obbligatori vuoti rilevati',remaining(page,url))
-        except (Error,ValueError,OSError) as exc:
-            print('Automazione interrotta. Verifica manualmente i campi e gli allegati.',str(exc) if isinstance(exc, ValueError) else type(exc).__name__)
-        input('Controlla tutti i dati e i PDF. Solo tu puoi inviare. Premi Invio per chiudere. ')
+        attach_pending=args.attach
+        while not page.is_closed():
+            try:
+                print('Attendo i campi del modulo, fino a 45 secondi...', flush=True)
+                wait_ready(page,url)
+                if approval.require_approval(dest)!=token:
+                    raise ValueError('Versione cambiata')
+                print('Compilati',fill(page,url,values,allow_empty=True))
+                if attach_pending:
+                    attach_pending=False
+                    print('File selezionati, controlla sul portale',attach(page,url,dest,token))
+                print('Campi obbligatori vuoti rilevati',remaining(page,url))
+            except (Error,ValueError,OSError) as exc:
+                print('Automazione interrotta.',str(exc) if isinstance(exc, ValueError) else type(exc).__name__)
+            if page.is_closed():
+                break
+            print('Diagnostica',diagnostics(page,url))
+            if input('Verifica i dati e gli allegati. Invio manuale sul sito. Scrivi RIPROVA per i campi vuoti oppure premi Invio per chiudere. ').strip()!='RIPROVA':
+                break
+            if args.attach and not attach_pending:
+                print('Per evitare doppi caricamenti, il nuovo tentativo riguarda solo i contatti.')
 
 
 if __name__=='__main__':

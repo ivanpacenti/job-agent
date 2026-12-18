@@ -34,7 +34,7 @@ def application_url(url):
 def check_page(page, url):
     if page.url != url or application_url(url) != url or page.locator('form').count() != 1:
         raise ValueError('Form o indirizzo diverso da quello previsto')
-    if page.locator('iframe, input[type=password], [data-sitekey], [class*="captcha" i]').count():
+    if page.locator('input[type=password], [data-sitekey], [class*="captcha" i], iframe:visible, iframe[src*="captcha" i]').count():
         raise ValueError('Controllo di accesso o frame presente. Procedi manualmente')
 
 
@@ -42,25 +42,76 @@ def label(pattern):
     return re.compile(r'^\s*(?:' + pattern + r')\s*:?\s*\*?\s*$', re.I)
 
 
+CONTACTS = [
+    ('name', '(?:full )?name', ('text',)),
+    ('email', 'e-?mail(?: address)?', ('text', 'email')),
+    ('phone', '(?:mobile |contact )?phone(?: number)?', ('text', 'tel')),
+    ('first', 'first name|given name', ('text',)),
+    ('last', 'last name|family name|surname', ('text',)),
+]
+
+
+def field(page, key, pattern):
+    form = page.locator('form')
+    node = form.get_by_label(label(pattern))
+    if node.count() == 0 and page.url.startswith('https://jobs.ashbyhq.com/') and key in ('name','email','phone','resume'):
+        return form.locator(f'input[id="_systemfield_{key}"], input[name="_systemfield_{key}"]')
+    return node
+
+
+def diagnostics(page, url):
+    return dict(indirizzo_atteso=page.url == url, form=page.locator('form').count(),
+                input_visibili=page.locator('form input:visible').count(),
+                allegati=page.locator('form input[type=file]').count(),
+                frame=page.locator('iframe').count(),
+                riconosciuti=[key for key, pattern, _ in CONTACTS
+                              if field(page,key,pattern).count()==1])
+
+
+def wait_ready(page, url, *, timeout=45):
+    """Wait for usable controls, including forms whose shell renders first."""
+    from time import monotonic
+    end = monotonic() + timeout
+    last = None
+    while monotonic() < end:
+        if page.url != url:
+            raise ValueError('Indirizzo cambiato dopo il caricamento')
+        form = page.locator('form')
+        if form.count()==1 and form.is_visible() and not form.locator('[aria-busy=true]:visible').count() and form.get_attribute('aria-busy',timeout=1000)!='true':
+            ready = []
+            for key, pattern, _ in CONTACTS:
+                node = field(page,key,pattern)
+                if node.count()==1 and node.is_visible() and node.is_editable(timeout=1000):
+                    ready.append(key)
+            files = form.locator('input[type=file]').count()
+            signature = (ready, files, form.locator('input,textarea,select').count())
+            if ready or files:
+                if last != signature:
+                    stable = monotonic()
+                elif monotonic()-stable >= (1 if ready else 5):
+                    check_page(page, url)
+                    return
+                last = signature
+            else:
+                last = None
+        else:
+            last = None
+        page.wait_for_timeout(250)
+    raise ValueError('Nessun form stabile con campi riconosciuti entro il tempo previsto')
+
+
 def fill(page, url, values, *, allow_empty=False):
     check_page(page, url)
     fields = []
-    for key, pattern, kinds in [
-        ('name', '(?:full )?name', ('text',)),
-        ('email', 'e-?mail(?: address)?', ('text', 'email')),
-        ('phone', '(?:mobile |contact )?phone(?: number)?', ('text', 'tel')),
-        ('first', 'first name|given name', ('text',)),
-        ('last', 'last name|family name|surname', ('text',)),
-    ]:
+    for key, pattern, kinds in CONTACTS:
         if not values.get(key) or (key in ('first','last') and 'name' in fields):
             continue
-        node = page.locator('form').get_by_label(label(pattern))
+        node = field(page,key,pattern)
         if node.count() != 1 or not node.is_visible() or not node.is_editable():
             continue
         if not node.evaluate("e => e.tagName === 'INPUT'") or (node.get_attribute('type') or 'text') not in kinds:
             continue
-        if page.url != url:
-            raise ValueError('Navigazione inattesa')
+        check_page(page, url)
         if not node.input_value():
             node.fill(values[key], timeout=3000)
             fields.append(key)
@@ -82,7 +133,7 @@ def attach(page, url, dest, token):
         check_page(page, url)
         if not files:
             continue
-        node = page.locator('form').get_by_label(label(pattern))
+        node = field(page,'resume' if files is cvs else 'letter',pattern)
         if node.count() != 1 or not node.is_enabled():
             continue
         if not node.evaluate("""e => e.type === 'file' && e.tagName === 'INPUT'
